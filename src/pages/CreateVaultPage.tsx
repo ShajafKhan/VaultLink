@@ -1,5 +1,12 @@
 import { type ChangeEvent, type DragEvent, type FormEvent, useRef, useState } from 'react';
-import { ApiError, commitManifest, createVault, presignFileUpload, uploadEncryptedBlob } from '../api/client';
+import {
+  ApiError,
+  commitManifest,
+  createVault,
+  deleteVault,
+  presignFileUpload,
+  uploadEncryptedBlob,
+} from '../api/client';
 import {
   deriveVaultKeys,
   encryptBytes,
@@ -8,11 +15,14 @@ import {
   formatBytes,
   generateSaltBase64,
   generateStrongPassphrase,
+  sanitizeFilename,
+  sanitizeMimeType,
 } from '../crypto/engine';
 import {
   ALLOWED_TTL_DAYS,
   CANARY_VALUE,
   DEFAULT_TTL_DAYS,
+  GCM_TAG_OVERHEAD_BYTES,
   MAX_FILE_BYTES,
   MAX_VAULT_BYTES,
   MIN_PASSPHRASE_LENGTH,
@@ -33,6 +43,7 @@ interface QueuedFile {
 
 export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const dragDepthRef = useRef(0);
   const [queuedFiles, setQueuedFiles] = useState<QueuedFile[]>([]);
   const [vaultName, setVaultName] = useState('');
   const [passphrase, setPassphrase] = useState('');
@@ -48,7 +59,10 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
   const [statusMessage, setStatusMessage] = useState('');
   const [createdVault, setCreatedVault] = useState<{ vaultId: string; expiresAt: string } | null>(null);
 
-  const totalQueuedBytes = queuedFiles.reduce((sum, item) => sum + item.file.size, 0);
+  const totalQueuedBytes = queuedFiles.reduce(
+    (sum, item) => sum + item.file.size + GCM_TAG_OVERHEAD_BYTES,
+    0
+  );
   const remainingBytes = Math.max(0, MAX_VAULT_BYTES - totalQueuedBytes);
   const strength = evaluatePassphraseStrength(passphrase);
 
@@ -69,18 +83,25 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
         rejectedMessages.push(`"${file.name}" exceeds the 50 MB per-file limit.`);
         continue;
       }
-      if (runningTotal + file.size > MAX_VAULT_BYTES) {
+      const encryptedSize = file.size + GCM_TAG_OVERHEAD_BYTES;
+      if (runningTotal + encryptedSize > MAX_VAULT_BYTES) {
         rejectedMessages.push(`"${file.name}" exceeds the 250 MB vault storage limit.`);
         continue;
       }
-      runningTotal += file.size;
+      runningTotal += encryptedSize;
       accepted.push({ id: crypto.randomUUID(), file });
     }
 
     if (accepted.length > 0) {
       setQueuedFiles((prev) => [...prev, ...accepted]);
     }
-    setFileError(rejectedMessages.length > 0 ? rejectedMessages[0] : null);
+    if (rejectedMessages.length === 1) {
+      setFileError(rejectedMessages[0]);
+    } else if (rejectedMessages.length > 1) {
+      setFileError(`${rejectedMessages.length} files skipped: ${rejectedMessages[0]}`);
+    } else {
+      setFileError(null);
+    }
     setSubmitError(null);
   }
 
@@ -93,6 +114,7 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
 
   function handleDrop(e: DragEvent<HTMLDivElement>) {
     e.preventDefault();
+    dragDepthRef.current = 0;
     setDragActive(false);
     if (e.dataTransfer.files) {
       addFiles(e.dataTransfer.files);
@@ -136,12 +158,16 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
     setBusy(true);
     setStatusMessage('Deriving encryption keys locally...');
 
+    let createdVaultId: string | null = null;
+    let createdEditTokenHex: string | null = null;
+
     try {
       const salt = generateSaltBase64();
       const { encryptionKey, editTokenHex, editTokenHashHex } = await deriveVaultKeys(
         passphrase,
         salt
       );
+      createdEditTokenHex = editTokenHex;
 
       const cleanVaultName = vaultName.trim() || 'Encrypted Folder';
 
@@ -161,6 +187,7 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
         editTokenHash: editTokenHashHex,
         ttlDays,
       });
+      createdVaultId = created.vaultId;
 
       await uploadEncryptedBlob(created.manifestUploadUrl, initialEncrypted.ciphertext);
 
@@ -183,8 +210,8 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
 
         committedEntries.push({
           id,
-          name: file.name,
-          mimeType: file.type || 'application/octet-stream',
+          name: sanitizeFilename(file.name),
+          mimeType: sanitizeMimeType(file.type),
           size: file.size,
           iv: encrypted.ivBase64,
           uploadedAt: new Date().toISOString(),
@@ -218,6 +245,9 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
         expiresAt: created.expiresAt,
       });
     } catch (err) {
+      if (createdVaultId && createdEditTokenHex) {
+        await deleteVault(createdVaultId, createdEditTokenHex).catch(() => undefined);
+      }
       setStatusMessage('');
       setSubmitError(
         err instanceof ApiError
@@ -276,11 +306,20 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
           />
 
           <div
-            onDragOver={(e) => {
+            onDragEnter={(e) => {
               e.preventDefault();
+              dragDepthRef.current += 1;
               setDragActive(true);
             }}
-            onDragLeave={() => setDragActive(false)}
+            onDragOver={(e) => {
+              e.preventDefault();
+            }}
+            onDragLeave={() => {
+              dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+              if (dragDepthRef.current === 0) {
+                setDragActive(false);
+              }
+            }}
             onDrop={handleDrop}
             onClick={() => fileInputRef.current?.click()}
             role="button"

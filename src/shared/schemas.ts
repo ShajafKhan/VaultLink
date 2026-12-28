@@ -47,6 +47,7 @@ export const commitManifestRequestSchema = z.object({
   expectedVersion: z.number().int().min(1),
   manifestIv: z.string().regex(BASE64_12_BYTES_REGEX, 'Manifest IV must be base64-encoded 12 bytes.'),
   committedFileIds: z.array(z.string().regex(FILE_ID_REGEX)).max(2000).default([]),
+  removedFileIds: z.array(z.string().regex(FILE_ID_REGEX)).max(2000).default([]),
 });
 
 export const reportVaultReasonValues = [

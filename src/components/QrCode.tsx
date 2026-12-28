@@ -16,7 +16,7 @@ export function QrCode({ value, size = 160 }: QrCodeProps) {
     let d = '';
     for (let y = 0; y < count; y++) {
       for (let x = 0; x < count; x++) {
-        if (modules.get(x, y)) {
+        if (modules.get(y, x)) {
           d += `M${x + quiet},${y + quiet}h1v1h-1z`;
         }
       }

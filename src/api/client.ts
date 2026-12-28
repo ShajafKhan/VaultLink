@@ -171,7 +171,12 @@ export async function presignFileUpload(
 export async function commitManifest(
   vaultId: string,
   editTokenHex: string,
-  payload: { expectedVersion: number; manifestIv: string; committedFileIds: string[] }
+  payload: {
+    expectedVersion: number;
+    manifestIv: string;
+    committedFileIds: string[];
+    removedFileIds?: string[];
+  }
 ): Promise<CommitManifestResponse> {
   return requestJson<CommitManifestResponse>(
     `/api/vaults/${encodeURIComponent(vaultId)}/manifest`,
@@ -234,7 +239,10 @@ export async function reportVault(
   });
 }
 
-export async function uploadEncryptedBlob(url: string, data: ArrayBuffer): Promise<void> {
+export async function uploadEncryptedBlob(
+  url: string,
+  data: ArrayBuffer
+): Promise<{ manifestVersion?: number; totalBytes?: number }> {
   const res = await fetchWithTimeout(
     url,
     {
@@ -247,6 +255,11 @@ export async function uploadEncryptedBlob(url: string, data: ArrayBuffer): Promi
   if (!res.ok) {
     throw await parseErrorResponse(res);
   }
+  const contentType = res.headers.get('content-type') ?? '';
+  if (contentType.includes('application/json')) {
+    return (await res.json()) as { manifestVersion?: number; totalBytes?: number };
+  }
+  return {};
 }
 
 export async function downloadEncryptedBlob(url: string): Promise<ArrayBuffer> {

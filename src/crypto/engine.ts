@@ -136,7 +136,8 @@ export async function deriveVaultKeys(
 
   const editTokenBytes = new Uint8Array(editTokenBits);
   const editTokenHex = bytesToHex(editTokenBytes);
-  const editTokenHashHex = await sha256Hex(editTokenBytes);
+  // Hash the lowercase hex string encoded as UTF-8 to match server verification
+  const editTokenHashHex = await sha256Hex(encoder.encode(editTokenHex));
 
   return { encryptionKey, editTokenHex, editTokenHashHex };
 }
@@ -340,10 +341,12 @@ export function getShortMimeLabel(mimeType: string, filename: string): string {
 
 export type PreviewKind = 'image' | 'pdf' | 'text' | 'audio' | 'video' | 'none';
 
+const SAFE_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+
 export function getPreviewKind(mimeType: string, filename: string): PreviewKind {
-  const lower = mimeType.toLowerCase();
+  const lower = mimeType.toLowerCase().split(';')[0].trim();
   const ext = filename.toLowerCase().split('.').pop() ?? '';
-  if (['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(lower)) {
+  if (SAFE_IMAGE_MIMES.has(lower)) {
     return 'image';
   }
   if (lower === 'application/pdf' || ext === 'pdf') return 'pdf';
@@ -357,4 +360,27 @@ export function getPreviewKind(mimeType: string, filename: string): PreviewKind 
   if (lower.startsWith('audio/')) return 'audio';
   if (lower.startsWith('video/')) return 'video';
   return 'none';
+}
+
+export function getSafePreviewMime(kind: PreviewKind, mimeType: string): string {
+  const lower = mimeType.toLowerCase().split(';')[0].trim();
+  if (kind === 'pdf') return 'application/pdf';
+  if (kind === 'image' && SAFE_IMAGE_MIMES.has(lower)) return lower;
+  if (kind === 'audio' && lower.startsWith('audio/')) return lower;
+  if (kind === 'video' && lower.startsWith('video/')) return lower;
+  return 'application/octet-stream';
+}
+
+export function sanitizeFilename(rawName: string): string {
+  const cleaned = rawName
+    .replace(/[\u0000-\u001f\u007f/\\]+/g, '_')
+    .trim();
+  if (!cleaned) return 'untitled';
+  return cleaned.slice(0, 255);
+}
+
+export function sanitizeMimeType(rawMime: string): string {
+  const cleaned = rawMime.trim().toLowerCase();
+  if (!cleaned || cleaned.length > 160) return 'application/octet-stream';
+  return cleaned;
 }

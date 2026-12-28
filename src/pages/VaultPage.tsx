@@ -4,7 +4,6 @@ import {
   ApiError,
   commitManifest,
   deleteVault,
-  deleteVaultFile,
   downloadEncryptedBlob,
   getFileDownloadUrl,
   presignFileUpload,
@@ -20,11 +19,15 @@ import {
   formatBytes,
   formatDate,
   getPreviewKind,
+  getSafePreviewMime,
   getShortMimeLabel,
   InvalidPassphraseError,
+  sanitizeFilename,
+  sanitizeMimeType,
 } from '../crypto/engine';
 import {
   CANARY_VALUE,
+  GCM_TAG_OVERHEAD_BYTES,
   MAX_FILE_BYTES,
   MAX_VAULT_BYTES,
   type AccessVaultResponse,
@@ -66,6 +69,9 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
   const addInputRef = useRef<HTMLInputElement>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const replaceTargetIdRef = useRef<string | null>(null);
+  const activeObjectUrlRef = useRef<string | null>(null);
+  const previewRequestIdRef = useRef(0);
+  const metaRequestIdRef = useRef(0);
 
   const [meta, setMeta] = useState<AccessVaultResponse | null>(null);
   const [loadingMeta, setLoadingMeta] = useState(true);
@@ -104,26 +110,27 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
   const [deleteFileTarget, setDeleteFileTarget] = useState<ManifestFileEntry | null>(null);
   const [deleteVaultOpen, setDeleteVaultOpen] = useState(false);
 
-  const revokePreviewUrl = useCallback((target: ActivePreview | null) => {
-    if (target?.objectUrl) {
-      URL.revokeObjectURL(target.objectUrl);
+  const revokeActiveUrl = useCallback(() => {
+    if (activeObjectUrlRef.current) {
+      URL.revokeObjectURL(activeObjectUrlRef.current);
+      activeObjectUrlRef.current = null;
     }
   }, []);
 
   const closePreview = useCallback(() => {
-    setPreview((prev) => {
-      revokePreviewUrl(prev);
-      return null;
-    });
+    previewRequestIdRef.current += 1;
+    revokeActiveUrl();
+    setPreview(null);
     setPreviewError(null);
     setPreviewLoading(false);
-  }, [revokePreviewUrl]);
+  }, [revokeActiveUrl]);
 
   const lockVault = useCallback(() => {
-    setPreview((prev) => {
-      revokePreviewUrl(prev);
-      return null;
-    });
+    previewRequestIdRef.current += 1;
+    revokeActiveUrl();
+    setPreview(null);
+    setPreviewError(null);
+    setPreviewLoading(false);
     setSessionKey(null);
     setEditTokenHex(null);
     setManifest(null);
@@ -134,27 +141,32 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     setStatusMessage('');
     setEditingTitle(false);
     setRenamingId(null);
-  }, [revokePreviewUrl]);
+  }, [revokeActiveUrl]);
 
-  // Ensure Object URLs are revoked on unmount
+  // Ensure Object URLs are revoked directly on unmount without calling setState
   useEffect(() => {
     return () => {
-      setPreview((prev) => {
-        if (prev?.objectUrl) URL.revokeObjectURL(prev.objectUrl);
-        return null;
-      });
+      previewRequestIdRef.current += 1;
+      if (activeObjectUrlRef.current) {
+        URL.revokeObjectURL(activeObjectUrlRef.current);
+        activeObjectUrlRef.current = null;
+      }
     };
   }, []);
 
-  // Load vault metadata on route mount
+  // Load vault metadata on route mount (guarded against stale navigation responses)
   const fetchMeta = useCallback(async () => {
+    const reqId = ++metaRequestIdRef.current;
     setLoadingMeta(true);
     setNotFoundError(null);
     try {
       const response = await accessVault(vaultId);
+      if (reqId !== metaRequestIdRef.current) return;
       setMeta(response);
       setManifestVersion(response.manifestVersion);
     } catch (err) {
+      if (reqId !== metaRequestIdRef.current) return;
+      setMeta(null);
       if (err instanceof ApiError && err.status === 404) {
         setNotFoundError('This vault does not exist, was deleted, or has expired.');
       } else {
@@ -163,7 +175,9 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
         );
       }
     } finally {
-      setLoadingMeta(false);
+      if (reqId === metaRequestIdRef.current) {
+        setLoadingMeta(false);
+      }
     }
   }, [vaultId]);
 
@@ -207,13 +221,30 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
         passphrase,
         meta.salt
       );
-      const encryptedManifest = await downloadEncryptedBlob(meta.manifestDownloadUrl);
-      const decrypted = await decryptManifest(encryptionKey, encryptedManifest, meta.manifestIv);
+      let activeMeta = meta;
+      let encryptedManifest: ArrayBuffer;
+      try {
+        encryptedManifest = await downloadEncryptedBlob(activeMeta.manifestDownloadUrl);
+      } catch (dlErr) {
+        if (dlErr instanceof ApiError && dlErr.status === 403) {
+          // Download link expired; refresh metadata once transparently
+          activeMeta = await accessVault(vaultId);
+          setMeta(activeMeta);
+          encryptedManifest = await downloadEncryptedBlob(activeMeta.manifestDownloadUrl);
+        } else {
+          throw dlErr;
+        }
+      }
+      const decrypted = await decryptManifest(
+        encryptionKey,
+        encryptedManifest,
+        activeMeta.manifestIv
+      );
 
       setSessionKey(encryptionKey);
       setEditTokenHex(derivedEdit);
       setManifest(decrypted);
-      setManifestVersion(meta.manifestVersion);
+      setManifestVersion(activeMeta.manifestVersion);
       setPassphrase('');
       setConflictDetected(false);
     } catch (err) {
@@ -221,10 +252,6 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
         setGateError('Incorrect passphrase. Please verify and try again.');
       } else if (err instanceof CorruptedDataError) {
         setGateError('Unable to load vault data. The encrypted manifest may be corrupted.');
-      } else if (err instanceof ApiError && err.status === 403) {
-        // Download token expired; refresh metadata once
-        await fetchMeta();
-        setGateError('Session link expired. Please submit your passphrase again.');
       } else {
         setGateError(
           err instanceof ApiError ? err.message : 'Unable to load vault data. Please try again.'
@@ -258,7 +285,11 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     }
   }
 
-  async function saveManifest(nextManifest: VaultManifest, committedFileIds: string[] = []) {
+  async function saveManifest(
+    nextManifest: VaultManifest,
+    committedFileIds: string[] = [],
+    removedFileIds: string[] = []
+  ) {
     if (!sessionKey || !editTokenHex) return false;
     const encrypted = await encryptManifest(sessionKey, nextManifest);
     try {
@@ -266,11 +297,16 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
         expectedVersion: manifestVersion,
         manifestIv: encrypted.ivBase64,
         committedFileIds,
+        removedFileIds,
       });
-      await uploadEncryptedBlob(result.manifestUploadUrl, encrypted.ciphertext);
+      const uploadRes = await uploadEncryptedBlob(result.manifestUploadUrl, encrypted.ciphertext);
+      const finalVersion = uploadRes.manifestVersion ?? result.manifestVersion;
+      const finalTotalBytes = uploadRes.totalBytes ?? result.totalBytes;
       setManifest(nextManifest);
-      setManifestVersion(result.manifestVersion);
-      setMeta((prev) => (prev ? { ...prev, totalBytes: result.totalBytes, manifestVersion: result.manifestVersion } : prev));
+      setManifestVersion(finalVersion);
+      setMeta((prev) =>
+        prev ? { ...prev, totalBytes: finalTotalBytes, manifestVersion: finalVersion } : prev
+      );
       setConflictDetected(false);
       return true;
     } catch (err) {
@@ -311,7 +347,10 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     e.target.value = '';
     if (selected.length === 0) return;
 
-    const currentBytes = manifest.files.reduce((sum, f) => sum + f.size, 0);
+    const currentBytes = manifest.files.reduce(
+      (sum, f) => sum + f.size + GCM_TAG_OVERHEAD_BYTES,
+      0
+    );
     let projected = currentBytes;
     for (const file of selected) {
       if (file.size === 0) {
@@ -322,7 +361,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
         setWorkspaceError(`"${file.name}" exceeds the 50 MB per-file limit.`);
         return;
       }
-      projected += file.size;
+      projected += file.size + GCM_TAG_OVERHEAD_BYTES;
       if (projected > MAX_VAULT_BYTES) {
         setWorkspaceError('Adding these files would exceed the 250 MB vault storage limit.');
         return;
@@ -338,11 +377,12 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
       for (let i = 0; i < selected.length; i++) {
         const file = selected[i];
         const fileId = crypto.randomUUID();
-        setStatusMessage(`Encrypting ${file.name} (${i + 1}/${selected.length})...`);
+        const safeName = sanitizeFilename(file.name);
+        setStatusMessage(`Encrypting ${safeName} (${i + 1}/${selected.length})...`);
         const raw = await file.arrayBuffer();
         const encrypted = await encryptBytes(sessionKey, raw);
 
-        setStatusMessage(`Uploading ${file.name} (${i + 1}/${selected.length})...`);
+        setStatusMessage(`Uploading ${safeName} (${i + 1}/${selected.length})...`);
         const presign = await presignFileUpload(vaultId, editTokenHex, {
           fileId,
           sizeBytes: encrypted.ciphertext.byteLength,
@@ -351,8 +391,8 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
 
         addedEntries.push({
           id: fileId,
-          name: file.name,
-          mimeType: file.type || 'application/octet-stream',
+          name: safeName,
+          mimeType: sanitizeMimeType(file.type),
           size: file.size,
           iv: encrypted.ivBase64,
           uploadedAt: new Date().toISOString(),
@@ -390,9 +430,19 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
       return;
     }
 
+    const totalIncludingOld = manifest.files.reduce(
+      (sum, f) => sum + f.size + GCM_TAG_OVERHEAD_BYTES,
+      0
+    );
+    if (totalIncludingOld + file.size + GCM_TAG_OVERHEAD_BYTES > MAX_VAULT_BYTES) {
+      setWorkspaceError('Replacing this file would temporarily exceed the 250 MB vault storage limit. Delete an unused file first.');
+      return;
+    }
+
     setActionBusy(true);
     setWorkspaceError(null);
-    setStatusMessage(`Replacing with ${file.name}...`);
+    const safeName = sanitizeFilename(file.name);
+    setStatusMessage(`Replacing with ${safeName}...`);
     try {
       const newId = crypto.randomUUID();
       const raw = await file.arrayBuffer();
@@ -407,8 +457,8 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
         item.id === targetId
           ? {
               id: newId,
-              name: file.name,
-              mimeType: file.type || 'application/octet-stream',
+              name: safeName,
+              mimeType: sanitizeMimeType(file.type),
               size: file.size,
               iv: encrypted.ivBase64,
               uploadedAt: new Date().toISOString(),
@@ -416,10 +466,9 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
           : item
       );
 
-      const ok = await saveManifest({ ...manifest, files: nextFiles }, [newId]);
+      const ok = await saveManifest({ ...manifest, files: nextFiles }, [newId], [targetId]);
       if (ok) {
-        await deleteVaultFile(vaultId, targetId, editTokenHex).catch(() => undefined);
-        setStatusMessage(`Replaced file with ${file.name}.`);
+        setStatusMessage(`Replaced file with ${safeName}.`);
       }
     } catch (err) {
       setWorkspaceError(err instanceof ApiError ? err.message : 'Failed to replace file.');
@@ -430,8 +479,8 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
 
   async function handleRenameConfirm(fileId: string) {
     if (!manifest || actionBusy) return;
-    const trimmed = renameDraft.trim();
-    if (!trimmed) {
+    const trimmed = sanitizeFilename(renameDraft);
+    if (!renameDraft.trim()) {
       setRenamingId(null);
       return;
     }
@@ -456,11 +505,12 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     setActionBusy(true);
     setWorkspaceError(null);
     try {
-      const nextFiles = manifest.files.filter((f) => f.id !== deleteFileTarget.id);
-      const ok = await saveManifest({ ...manifest, files: nextFiles });
+      const targetId = deleteFileTarget.id;
+      const targetName = deleteFileTarget.name;
+      const nextFiles = manifest.files.filter((f) => f.id !== targetId);
+      const ok = await saveManifest({ ...manifest, files: nextFiles }, [], [targetId]);
       if (ok) {
-        await deleteVaultFile(vaultId, deleteFileTarget.id, editTokenHex);
-        setStatusMessage(`Deleted ${deleteFileTarget.name}.`);
+        setStatusMessage(`Deleted ${targetName}.`);
         setDeleteFileTarget(null);
       }
     } catch (err) {
@@ -493,10 +543,12 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
 
   async function handlePreview(entry: ManifestFileEntry) {
     closePreview();
+    const reqId = ++previewRequestIdRef.current;
     setPreviewLoading(true);
     setPreviewError(null);
     try {
       const plain = await decryptFileEntry(entry);
+      if (reqId !== previewRequestIdRef.current) return;
       const kind = getPreviewKind(entry.mimeType, entry.name);
       if (kind === 'text') {
         const text = new TextDecoder().decode(plain);
@@ -504,11 +556,18 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
       } else if (kind === 'none') {
         setPreview({ entry, kind, objectUrl: null, textContent: null });
       } else {
-        const blob = new Blob([plain], { type: entry.mimeType || 'application/octet-stream' });
+        const safeMime = getSafePreviewMime(kind, entry.mimeType);
+        const blob = new Blob([plain], { type: safeMime });
         const objectUrl = URL.createObjectURL(blob);
+        if (reqId !== previewRequestIdRef.current) {
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
+        activeObjectUrlRef.current = objectUrl;
         setPreview({ entry, kind, objectUrl, textContent: null });
       }
     } catch (err) {
+      if (reqId !== previewRequestIdRef.current) return;
       if (err instanceof DOMException && err.name === 'OperationError') {
         setPreviewError('This file failed integrity verification and may be corrupted.');
       } else {
@@ -517,7 +576,9 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
         );
       }
     } finally {
-      setPreviewLoading(false);
+      if (reqId === previewRequestIdRef.current) {
+        setPreviewLoading(false);
+      }
     }
   }
 
@@ -526,11 +587,11 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     setStatusMessage(`Decrypting ${entry.name}...`);
     try {
       const plain = await decryptFileEntry(entry);
-      const blob = new Blob([plain], { type: entry.mimeType || 'application/octet-stream' });
+      const blob = new Blob([plain], { type: 'application/octet-stream' });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = entry.name;
+      anchor.download = sanitizeFilename(entry.name);
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
@@ -900,8 +961,8 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
           />
         </div>
 
-        <div className="flex items-center gap-3">
-          <div aria-live="polite" className="text-xs hidden sm:block" style={{ color: 'var(--text-muted)' }}>
+        <div className="flex flex-wrap items-center gap-3">
+          <div aria-live="polite" className="text-xs" style={{ color: 'var(--text-muted)' }}>
             {statusMessage}
           </div>
           <label htmlFor="sort-select" className="sr-only">
@@ -1008,6 +1069,14 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
                             style={{ backgroundColor: 'var(--accent-primary)', color: 'var(--accent-fg)' }}
                           >
                             Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRenamingId(null)}
+                            className="btn-transition px-2.5 min-h-[38px] radius-token border text-xs"
+                            style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}
+                          >
+                            Cancel
                           </button>
                         </div>
                       ) : (

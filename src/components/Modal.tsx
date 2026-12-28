@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useId, useRef } from 'react';
 import { CloseIcon } from './Icons';
 
 interface ModalProps {
@@ -29,6 +29,8 @@ export function Modal({
 }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const headingId = useId();
+  const descId = useId();
 
   useEffect(() => {
     if (!open) return;
@@ -74,7 +76,9 @@ export function Modal({
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
       document.body.style.overflow = originalOverflow;
-      previousFocusRef.current?.focus();
+      if (previousFocusRef.current?.isConnected) {
+        previousFocusRef.current.focus();
+      }
     };
   }, [open, onClose]);
 
@@ -94,8 +98,8 @@ export function Modal({
         ref={panelRef}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="modal-heading"
-        aria-describedby={description ? 'modal-desc' : undefined}
+        aria-labelledby={headingId}
+        aria-describedby={description ? descId : undefined}
         tabIndex={-1}
         className={`modal-panel w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto radius-token border`}
         style={{
@@ -109,12 +113,12 @@ export function Modal({
           style={{ borderColor: 'var(--border-hairline)' }}
         >
           <div className="min-w-0">
-            <h2 id="modal-heading" className="text-base font-semibold">
+            <h2 id={headingId} className="text-base font-semibold">
               {title}
             </h2>
             {description && (
               <p
-                id="modal-desc"
+                id={descId}
                 className="mt-1 text-sm"
                 style={{ color: 'var(--text-secondary)' }}
               >

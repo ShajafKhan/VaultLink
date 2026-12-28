@@ -73,8 +73,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    updateHeadMeta(route);
-  }, [route]);
+    updateHeadMeta(matchRoute(pathname));
+  }, [pathname]);
 
   const navigate = useCallback((nextPath: string) => {
     if (window.location.pathname !== nextPath) {

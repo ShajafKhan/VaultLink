@@ -51,7 +51,10 @@ interface UploadTokenRecord {
   fileId?: string;
   expectedSizeBytes?: number;
   manifestIv?: string;
-  manifestVersion?: number;
+  baseVersion?: number;
+  committedFileIds?: string[];
+  removedFileIds?: string[];
+  isInitialManifest?: boolean;
   expiresAtMs: number;
   used: boolean;
 }
@@ -140,7 +143,9 @@ function isExpired(iso: string): boolean {
 function runCleanup(): void {
   const now = Date.now();
   for (const [vaultId, vault] of vaults.entries()) {
-    if (Date.parse(vault.expiresAt) <= now) {
+    const expired = Date.parse(vault.expiresAt) <= now;
+    const abandonedInit = !vault.manifestReady && now - Date.parse(vault.createdAt) > ORPHAN_PENDING_TTL_MS;
+    if (expired || abandonedInit) {
       purgeVault(vaultId);
       continue;
     }
@@ -315,14 +320,71 @@ async function createApp(): Promise<express.Express> {
           sendProblem(req, res, 413, 'manifest-too-large', 'Manifest too large', 'Encrypted manifest exceeds maximum allowed size.');
           return;
         }
+        if (!record.isInitialManifest && record.baseVersion !== undefined && vault.manifestVersion !== record.baseVersion) {
+          record.used = true;
+          uploadTokens.delete(token);
+          sendProblem(
+            req,
+            res,
+            409,
+            'version-conflict',
+            'Vault was modified elsewhere',
+            'Reload the vault to fetch the latest file list before saving changes.'
+          );
+          return;
+        }
+
+        const vaultFiles = filesByVault.get(vault.id) ?? new Map<string, StoredFileMeta>();
+        filesByVault.set(vault.id, vaultFiles);
+
+        if (!record.isInitialManifest) {
+          if (record.committedFileIds) {
+            for (const fId of record.committedFileIds) {
+              const meta = vaultFiles.get(fId);
+              if (meta && blobs.has(fileBlobKey(vault.id, fId))) {
+                meta.status = 'committed';
+              }
+            }
+          }
+          if (record.removedFileIds) {
+            for (const fId of record.removedFileIds) {
+              vaultFiles.delete(fId);
+              blobs.delete(fileBlobKey(vault.id, fId));
+            }
+          }
+        }
+
+        const nextTotalBytes = recalcTotalBytes(vault.id);
+        if (nextTotalBytes > MAX_VAULT_BYTES) {
+          record.used = true;
+          uploadTokens.delete(token);
+          sendProblem(
+            req,
+            res,
+            413,
+            'quota-exceeded',
+            'Vault storage limit reached',
+            'Total encrypted size exceeds the 250 MB limit.'
+          );
+          return;
+        }
+
         record.used = true;
         uploadTokens.delete(token);
         blobs.set(manifestBlobKey(vault.id), body);
         if (record.manifestIv) {
           vault.manifestIv = record.manifestIv;
         }
+        vault.totalBytes = nextTotalBytes;
+        if (!record.isInitialManifest) {
+          vault.manifestVersion += 1;
+        }
         vault.manifestReady = true;
-        res.status(204).end();
+
+        res.status(200).json({
+          manifestVersion: vault.manifestVersion,
+          totalBytes: vault.totalBytes,
+        });
         return;
       }
 
@@ -459,7 +521,8 @@ async function createApp(): Promise<express.Express> {
       kind: 'manifest',
       vaultId,
       manifestIv: parsed.data.manifestIv,
-      manifestVersion: 1,
+      baseVersion: 1,
+      isInitialManifest: true,
       expiresAtMs: Date.now() + TOKEN_TTL_MS,
       used: false,
     });
@@ -537,6 +600,7 @@ async function createApp(): Promise<express.Express> {
 
     const vault = vaults.get(vaultId);
     if (!vault || isExpired(vault.expiresAt)) {
+      if (vault) purgeVault(vaultId);
       sendProblem(req, res, 404, 'vault-not-found', 'Vault not found', 'This vault does not exist or has expired.');
       return;
     }
@@ -561,6 +625,19 @@ async function createApp(): Promise<express.Express> {
 
     const vaultFiles = filesByVault.get(vaultId) ?? new Map<string, StoredFileMeta>();
     filesByVault.set(vaultId, vaultFiles);
+
+    const existingFile = vaultFiles.get(parsed.data.fileId);
+    if (existingFile && existingFile.status === 'committed') {
+      sendProblem(
+        req,
+        res,
+        409,
+        'file-exists',
+        'File ID already exists',
+        'Use a new file identifier when uploading or replacing a file.'
+      );
+      return;
+    }
 
     let projectedBytes = parsed.data.sizeBytes;
     for (const [existingId, meta] of vaultFiles.entries()) {
@@ -616,6 +693,7 @@ async function createApp(): Promise<express.Express> {
 
     const vault = vaults.get(vaultId);
     if (!vault || isExpired(vault.expiresAt)) {
+      if (vault) purgeVault(vaultId);
       sendProblem(req, res, 404, 'vault-not-found', 'Vault not found', 'This vault does not exist or has expired.');
       return;
     }
@@ -651,17 +729,21 @@ async function createApp(): Promise<express.Express> {
     }
 
     const vaultFiles = filesByVault.get(vaultId);
+    const removedSet = new Set(parsed.data.removedFileIds);
+    const committedSet = new Set(parsed.data.committedFileIds);
+    let projectedTotal = 0;
     if (vaultFiles) {
-      for (const fileId of parsed.data.committedFileIds) {
-        const meta = vaultFiles.get(fileId);
-        if (meta && blobs.has(fileBlobKey(vaultId, fileId))) {
-          meta.status = 'committed';
+      for (const [fId, meta] of vaultFiles.entries()) {
+        if (removedSet.has(fId)) continue;
+        const willBeCommitted =
+          meta.status === 'committed' || (committedSet.has(fId) && blobs.has(fileBlobKey(vaultId, fId)));
+        if (willBeCommitted) {
+          projectedTotal += meta.sizeBytes;
         }
       }
     }
 
-    const totalBytes = recalcTotalBytes(vaultId);
-    if (totalBytes > MAX_VAULT_BYTES) {
+    if (projectedTotal > MAX_VAULT_BYTES) {
       sendProblem(
         req,
         res,
@@ -673,23 +755,23 @@ async function createApp(): Promise<express.Express> {
       return;
     }
 
-    vault.totalBytes = totalBytes;
-    vault.manifestVersion += 1;
-
     const uploadToken = generateOpaqueToken();
     uploadTokens.set(uploadToken, {
       kind: 'manifest',
       vaultId,
       manifestIv: parsed.data.manifestIv,
-      manifestVersion: vault.manifestVersion,
+      baseVersion: parsed.data.expectedVersion,
+      committedFileIds: parsed.data.committedFileIds,
+      removedFileIds: parsed.data.removedFileIds,
+      isInitialManifest: false,
       expiresAtMs: Date.now() + TOKEN_TTL_MS,
       used: false,
     });
 
     res.json({
       manifestUploadUrl: `/api/blob/upload/${uploadToken}`,
-      manifestVersion: vault.manifestVersion,
-      totalBytes: vault.totalBytes,
+      manifestVersion: vault.manifestVersion + 1,
+      totalBytes: projectedTotal,
     });
   });
 
@@ -703,6 +785,7 @@ async function createApp(): Promise<express.Express> {
 
     const vault = vaults.get(vaultId);
     if (!vault || isExpired(vault.expiresAt)) {
+      if (vault) purgeVault(vaultId);
       sendProblem(req, res, 404, 'vault-not-found', 'Vault not found', 'This vault does not exist or has expired.');
       return;
     }
@@ -738,6 +821,7 @@ async function createApp(): Promise<express.Express> {
 
     const vault = vaults.get(vaultId);
     if (!vault || isExpired(vault.expiresAt)) {
+      if (vault) purgeVault(vaultId);
       sendProblem(req, res, 404, 'vault-not-found', 'Vault not found', 'This vault does not exist or has expired.');
       return;
     }
