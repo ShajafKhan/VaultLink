@@ -1,0 +1,282 @@
+import type {
+  AccessVaultResponse,
+  AppConfigResponse,
+  CommitManifestResponse,
+  CreateVaultResponse,
+  FileDownloadUrlResponse,
+  PresignFileResponse,
+  ProblemDetails,
+  ReportReason,
+  TtlDays,
+} from '../shared/schemas';
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly type: string;
+  readonly title: string;
+  readonly requestId?: string;
+
+  constructor(problem: Partial<ProblemDetails> & { status: number; detail: string }) {
+    super(problem.detail);
+    this.name = 'ApiError';
+    this.status = problem.status;
+    this.type = problem.type ?? 'about:blank';
+    this.title = problem.title ?? `Request failed (${problem.status})`;
+    this.requestId = problem.requestId;
+  }
+}
+
+const DEFAULT_TIMEOUT_MS = 20_000;
+const BLOB_TIMEOUT_MS = 120_000;
+
+async function parseErrorResponse(res: Response): Promise<ApiError> {
+  const contentType = res.headers.get('content-type') ?? '';
+  if (contentType.includes('json')) {
+    try {
+      const data = (await res.json()) as Partial<ProblemDetails> & { error?: string };
+      return new ApiError({
+        status: res.status,
+        type: data.type,
+        title: data.title ?? res.statusText,
+        detail: data.detail ?? data.error ?? `Request failed with status ${res.status}.`,
+        requestId: data.requestId,
+      });
+    } catch {
+      // fall through
+    }
+  }
+  return new ApiError({
+    status: res.status,
+    title: res.statusText || 'Request failed',
+    detail: `Request failed with status ${res.status}.`,
+  });
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiError({
+        status: 408,
+        title: 'Request timed out',
+        detail: 'The server took too long to respond. Please try again.',
+      });
+    }
+    throw new ApiError({
+      status: 0,
+      title: 'Network error',
+      detail: 'Unable to reach the server. Check your connection and try again.',
+    });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function requestJson<T>(
+  url: string,
+  init: RequestInit = {},
+  options: { timeoutMs?: number; retries?: number } = {}
+): Promise<T> {
+  const method = (init.method ?? 'GET').toUpperCase();
+  const isIdempotentGet = method === 'GET';
+  const maxRetries = isIdempotentGet ? (options.retries ?? 2) : 0;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
+  let attempt = 0;
+  while (true) {
+    try {
+      const res = await fetchWithTimeout(
+        url,
+        {
+          ...init,
+          headers: {
+            Accept: 'application/json',
+            ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+            ...(init.headers ?? {}),
+          },
+        },
+        timeoutMs
+      );
+      if (!res.ok) {
+        if (isIdempotentGet && res.status >= 500 && attempt < maxRetries) {
+          attempt++;
+          const jitter = Math.random() * 120;
+          await new Promise((r) => window.setTimeout(r, 250 * 2 ** (attempt - 1) + jitter));
+          continue;
+        }
+        throw await parseErrorResponse(res);
+      }
+      return (await res.json()) as T;
+    } catch (err) {
+      if (isIdempotentGet && err instanceof ApiError && err.status === 0 && attempt < maxRetries) {
+        attempt++;
+        const jitter = Math.random() * 120;
+        await new Promise((r) => window.setTimeout(r, 250 * 2 ** (attempt - 1) + jitter));
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+export async function getAppConfig(): Promise<AppConfigResponse> {
+  return requestJson<AppConfigResponse>('/api/config');
+}
+
+export async function createVault(payload: {
+  salt: string;
+  manifestIv: string;
+  editTokenHash: string;
+  ttlDays: TtlDays;
+  turnstileToken?: string;
+}): Promise<CreateVaultResponse> {
+  return requestJson<CreateVaultResponse>('/api/vaults', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function accessVault(
+  vaultId: string,
+  turnstileToken?: string
+): Promise<AccessVaultResponse> {
+  return requestJson<AccessVaultResponse>(`/api/vaults/${encodeURIComponent(vaultId)}/access`, {
+    method: 'POST',
+    body: JSON.stringify(turnstileToken ? { turnstileToken } : {}),
+  });
+}
+
+export async function presignFileUpload(
+  vaultId: string,
+  editTokenHex: string,
+  payload: { fileId: string; sizeBytes: number }
+): Promise<PresignFileResponse> {
+  return requestJson<PresignFileResponse>(
+    `/api/vaults/${encodeURIComponent(vaultId)}/files/presign`,
+    {
+      method: 'POST',
+      headers: { 'X-Edit-Token': editTokenHex },
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function commitManifest(
+  vaultId: string,
+  editTokenHex: string,
+  payload: { expectedVersion: number; manifestIv: string; committedFileIds: string[] }
+): Promise<CommitManifestResponse> {
+  return requestJson<CommitManifestResponse>(
+    `/api/vaults/${encodeURIComponent(vaultId)}/manifest`,
+    {
+      method: 'PUT',
+      headers: { 'X-Edit-Token': editTokenHex },
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function getFileDownloadUrl(
+  vaultId: string,
+  fileId: string
+): Promise<FileDownloadUrlResponse> {
+  return requestJson<FileDownloadUrlResponse>(
+    `/api/vaults/${encodeURIComponent(vaultId)}/files/${encodeURIComponent(fileId)}`
+  );
+}
+
+export async function deleteVaultFile(
+  vaultId: string,
+  fileId: string,
+  editTokenHex: string
+): Promise<void> {
+  const res = await fetchWithTimeout(
+    `/api/vaults/${encodeURIComponent(vaultId)}/files/${encodeURIComponent(fileId)}`,
+    {
+      method: 'DELETE',
+      headers: { 'X-Edit-Token': editTokenHex },
+    },
+    DEFAULT_TIMEOUT_MS
+  );
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+}
+
+export async function deleteVault(vaultId: string, editTokenHex: string): Promise<void> {
+  const res = await fetchWithTimeout(
+    `/api/vaults/${encodeURIComponent(vaultId)}`,
+    {
+      method: 'DELETE',
+      headers: { 'X-Edit-Token': editTokenHex },
+    },
+    DEFAULT_TIMEOUT_MS
+  );
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+}
+
+export async function reportVault(
+  vaultId: string,
+  payload: { reason: ReportReason; note?: string }
+): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(`/api/vaults/${encodeURIComponent(vaultId)}/report`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function uploadEncryptedBlob(url: string, data: ArrayBuffer): Promise<void> {
+  const res = await fetchWithTimeout(
+    url,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: data,
+    },
+    BLOB_TIMEOUT_MS
+  );
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+}
+
+export async function downloadEncryptedBlob(url: string): Promise<ArrayBuffer> {
+  let attempt = 0;
+  while (true) {
+    try {
+      const res = await fetchWithTimeout(
+        url,
+        {
+          method: 'GET',
+          headers: { Accept: 'application/octet-stream' },
+        },
+        BLOB_TIMEOUT_MS
+      );
+      if (!res.ok) {
+        if (res.status >= 500 && attempt < 2) {
+          attempt++;
+          await new Promise((r) => window.setTimeout(r, 250 * 2 ** (attempt - 1)));
+          continue;
+        }
+        throw await parseErrorResponse(res);
+      }
+      return await res.arrayBuffer();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 0 && attempt < 2) {
+        attempt++;
+        await new Promise((r) => window.setTimeout(r, 250 * 2 ** (attempt - 1)));
+        continue;
+      }
+      throw err;
+    }
+  }
+}

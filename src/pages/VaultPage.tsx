@@ -1,0 +1,1174 @@
+import { type ChangeEvent, type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  accessVault,
+  ApiError,
+  commitManifest,
+  deleteVault,
+  deleteVaultFile,
+  downloadEncryptedBlob,
+  getFileDownloadUrl,
+  presignFileUpload,
+  uploadEncryptedBlob,
+} from '../api/client';
+import {
+  CorruptedDataError,
+  decryptBytes,
+  decryptManifest,
+  deriveVaultKeys,
+  encryptBytes,
+  encryptManifest,
+  formatBytes,
+  formatDate,
+  getPreviewKind,
+  getShortMimeLabel,
+  InvalidPassphraseError,
+} from '../crypto/engine';
+import {
+  CANARY_VALUE,
+  MAX_FILE_BYTES,
+  MAX_VAULT_BYTES,
+  type AccessVaultResponse,
+  type ManifestFileEntry,
+  type VaultManifest,
+} from '../shared/schemas';
+import { ConfirmModal } from '../components/ConfirmModal';
+import {
+  DownloadIcon,
+  EyeIcon,
+  EyeOffIcon,
+  LockIcon,
+  RefreshIcon,
+  SearchIcon,
+  ShareIcon,
+  TrashIcon,
+  UploadIcon,
+} from '../components/Icons';
+import { type ActivePreview, PreviewModal } from '../components/PreviewModal';
+import { ReportModal } from '../components/ReportModal';
+import { VaultCreatedModal } from '../components/VaultCreatedModal';
+
+interface VaultPageProps {
+  vaultId: string;
+  onNavigate: (path: string) => void;
+}
+
+type SortKey = 'name' | 'size' | 'date';
+
+function readInitialQuery(): { q: string; sort: SortKey } {
+  const params = new URLSearchParams(window.location.search);
+  const q = params.get('q') ?? '';
+  const rawSort = params.get('sort');
+  const sort: SortKey = rawSort === 'size' || rawSort === 'date' ? rawSort : 'name';
+  return { q, sort };
+}
+
+export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
+  const addInputRef = useRef<HTMLInputElement>(null);
+  const replaceInputRef = useRef<HTMLInputElement>(null);
+  const replaceTargetIdRef = useRef<string | null>(null);
+
+  const [meta, setMeta] = useState<AccessVaultResponse | null>(null);
+  const [loadingMeta, setLoadingMeta] = useState(true);
+  const [notFoundError, setNotFoundError] = useState<string | null>(null);
+
+  const [passphrase, setPassphrase] = useState('');
+  const [showPassphrase, setShowPassphrase] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
+  const [gateError, setGateError] = useState<string | null>(null);
+
+  // Sensitive decrypted session kept strictly in volatile React memory
+  const [sessionKey, setSessionKey] = useState<CryptoKey | null>(null);
+  const [editTokenHex, setEditTokenHex] = useState<string | null>(null);
+  const [manifest, setManifest] = useState<VaultManifest | null>(null);
+  const [manifestVersion, setManifestVersion] = useState<number>(1);
+
+  const [searchQuery, setSearchQuery] = useState(() => readInitialQuery().q);
+  const [sortBy, setSortBy] = useState<SortKey>(() => readInitialQuery().sort);
+
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+
+  const [actionBusy, setActionBusy] = useState(false);
+  const [statusMessage, setStatusMessage] = useState('');
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+  const [conflictDetected, setConflictDetected] = useState(false);
+
+  const [preview, setPreview] = useState<ActivePreview | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
+  const [shareOpen, setShareOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [deleteFileTarget, setDeleteFileTarget] = useState<ManifestFileEntry | null>(null);
+  const [deleteVaultOpen, setDeleteVaultOpen] = useState(false);
+
+  const revokePreviewUrl = useCallback((target: ActivePreview | null) => {
+    if (target?.objectUrl) {
+      URL.revokeObjectURL(target.objectUrl);
+    }
+  }, []);
+
+  const closePreview = useCallback(() => {
+    setPreview((prev) => {
+      revokePreviewUrl(prev);
+      return null;
+    });
+    setPreviewError(null);
+    setPreviewLoading(false);
+  }, [revokePreviewUrl]);
+
+  const lockVault = useCallback(() => {
+    setPreview((prev) => {
+      revokePreviewUrl(prev);
+      return null;
+    });
+    setSessionKey(null);
+    setEditTokenHex(null);
+    setManifest(null);
+    setPassphrase('');
+    setGateError(null);
+    setWorkspaceError(null);
+    setConflictDetected(false);
+    setStatusMessage('');
+    setEditingTitle(false);
+    setRenamingId(null);
+  }, [revokePreviewUrl]);
+
+  // Ensure Object URLs are revoked on unmount
+  useEffect(() => {
+    return () => {
+      setPreview((prev) => {
+        if (prev?.objectUrl) URL.revokeObjectURL(prev.objectUrl);
+        return null;
+      });
+    };
+  }, []);
+
+  // Load vault metadata on route mount
+  const fetchMeta = useCallback(async () => {
+    setLoadingMeta(true);
+    setNotFoundError(null);
+    try {
+      const response = await accessVault(vaultId);
+      setMeta(response);
+      setManifestVersion(response.manifestVersion);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        setNotFoundError('This vault does not exist, was deleted, or has expired.');
+      } else {
+        setNotFoundError(
+          err instanceof ApiError ? err.message : 'Unable to reach vault metadata.'
+        );
+      }
+    } finally {
+      setLoadingMeta(false);
+    }
+  }, [vaultId]);
+
+  useEffect(() => {
+    lockVault();
+    void fetchMeta();
+  }, [vaultId, fetchMeta, lockVault]);
+
+  // Sync URL query params for search and sort
+  useEffect(() => {
+    if (!manifest) return;
+    const params = new URLSearchParams(window.location.search);
+    if (searchQuery.trim()) {
+      params.set('q', searchQuery.trim());
+    } else {
+      params.delete('q');
+    }
+    if (sortBy !== 'name') {
+      params.set('sort', sortBy);
+    } else {
+      params.delete('sort');
+    }
+    const qs = params.toString();
+    const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}`;
+    window.history.replaceState(null, '', nextUrl);
+  }, [searchQuery, sortBy, manifest]);
+
+  async function handleDecryptSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!meta || unlocking) return;
+    if (!passphrase) {
+      setGateError('Enter the vault passphrase.');
+      return;
+    }
+
+    setUnlocking(true);
+    setGateError(null);
+
+    try {
+      const { encryptionKey, editTokenHex: derivedEdit } = await deriveVaultKeys(
+        passphrase,
+        meta.salt
+      );
+      const encryptedManifest = await downloadEncryptedBlob(meta.manifestDownloadUrl);
+      const decrypted = await decryptManifest(encryptionKey, encryptedManifest, meta.manifestIv);
+
+      setSessionKey(encryptionKey);
+      setEditTokenHex(derivedEdit);
+      setManifest(decrypted);
+      setManifestVersion(meta.manifestVersion);
+      setPassphrase('');
+      setConflictDetected(false);
+    } catch (err) {
+      if (err instanceof InvalidPassphraseError) {
+        setGateError('Incorrect passphrase. Please verify and try again.');
+      } else if (err instanceof CorruptedDataError) {
+        setGateError('Unable to load vault data. The encrypted manifest may be corrupted.');
+      } else if (err instanceof ApiError && err.status === 403) {
+        // Download token expired; refresh metadata once
+        await fetchMeta();
+        setGateError('Session link expired. Please submit your passphrase again.');
+      } else {
+        setGateError(
+          err instanceof ApiError ? err.message : 'Unable to load vault data. Please try again.'
+        );
+      }
+    } finally {
+      setUnlocking(false);
+    }
+  }
+
+  async function reloadLatestManifest() {
+    if (!sessionKey || actionBusy) return;
+    setActionBusy(true);
+    setWorkspaceError(null);
+    setStatusMessage('Reloading latest manifest...');
+    try {
+      const latestMeta = await accessVault(vaultId);
+      const encBytes = await downloadEncryptedBlob(latestMeta.manifestDownloadUrl);
+      const decrypted = await decryptManifest(sessionKey, encBytes, latestMeta.manifestIv);
+      setMeta(latestMeta);
+      setManifest(decrypted);
+      setManifestVersion(latestMeta.manifestVersion);
+      setConflictDetected(false);
+      setStatusMessage('Vault reloaded.');
+    } catch (err) {
+      setWorkspaceError(
+        err instanceof ApiError ? err.message : 'Could not reload the latest manifest.'
+      );
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function saveManifest(nextManifest: VaultManifest, committedFileIds: string[] = []) {
+    if (!sessionKey || !editTokenHex) return false;
+    const encrypted = await encryptManifest(sessionKey, nextManifest);
+    try {
+      const result = await commitManifest(vaultId, editTokenHex, {
+        expectedVersion: manifestVersion,
+        manifestIv: encrypted.ivBase64,
+        committedFileIds,
+      });
+      await uploadEncryptedBlob(result.manifestUploadUrl, encrypted.ciphertext);
+      setManifest(nextManifest);
+      setManifestVersion(result.manifestVersion);
+      setMeta((prev) => (prev ? { ...prev, totalBytes: result.totalBytes, manifestVersion: result.manifestVersion } : prev));
+      setConflictDetected(false);
+      return true;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setConflictDetected(true);
+        setWorkspaceError('This vault was modified on another device. Reload before saving changes.');
+        return false;
+      }
+      throw err;
+    }
+  }
+
+  async function handleSaveTitle() {
+    if (!manifest || actionBusy) return;
+    const trimmed = titleDraft.trim();
+    if (!trimmed || trimmed === manifest.vaultName) {
+      setEditingTitle(false);
+      return;
+    }
+    setActionBusy(true);
+    setWorkspaceError(null);
+    try {
+      const ok = await saveManifest({ ...manifest, vaultName: trimmed });
+      if (ok) {
+        setEditingTitle(false);
+        setStatusMessage('Folder label updated.');
+      }
+    } catch (err) {
+      setWorkspaceError(err instanceof ApiError ? err.message : 'Failed to update folder label.');
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function handleAddFiles(e: ChangeEvent<HTMLInputElement>) {
+    if (!e.target.files || !sessionKey || !editTokenHex || !manifest || actionBusy) return;
+    const selected = Array.from(e.target.files);
+    e.target.value = '';
+    if (selected.length === 0) return;
+
+    const currentBytes = manifest.files.reduce((sum, f) => sum + f.size, 0);
+    let projected = currentBytes;
+    for (const file of selected) {
+      if (file.size === 0) {
+        setWorkspaceError(`"${file.name}" is empty.`);
+        return;
+      }
+      if (file.size > MAX_FILE_BYTES) {
+        setWorkspaceError(`"${file.name}" exceeds the 50 MB per-file limit.`);
+        return;
+      }
+      projected += file.size;
+      if (projected > MAX_VAULT_BYTES) {
+        setWorkspaceError('Adding these files would exceed the 250 MB vault storage limit.');
+        return;
+      }
+    }
+
+    setActionBusy(true);
+    setWorkspaceError(null);
+    try {
+      const addedEntries: ManifestFileEntry[] = [];
+      const addedIds: string[] = [];
+
+      for (let i = 0; i < selected.length; i++) {
+        const file = selected[i];
+        const fileId = crypto.randomUUID();
+        setStatusMessage(`Encrypting ${file.name} (${i + 1}/${selected.length})...`);
+        const raw = await file.arrayBuffer();
+        const encrypted = await encryptBytes(sessionKey, raw);
+
+        setStatusMessage(`Uploading ${file.name} (${i + 1}/${selected.length})...`);
+        const presign = await presignFileUpload(vaultId, editTokenHex, {
+          fileId,
+          sizeBytes: encrypted.ciphertext.byteLength,
+        });
+        await uploadEncryptedBlob(presign.uploadUrl, encrypted.ciphertext);
+
+        addedEntries.push({
+          id: fileId,
+          name: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          size: file.size,
+          iv: encrypted.ivBase64,
+          uploadedAt: new Date().toISOString(),
+        });
+        addedIds.push(fileId);
+      }
+
+      const nextManifest: VaultManifest = {
+        version: 1,
+        canary: CANARY_VALUE,
+        vaultName: manifest.vaultName,
+        files: [...manifest.files, ...addedEntries],
+      };
+      const ok = await saveManifest(nextManifest, addedIds);
+      if (ok) {
+        setStatusMessage(`Added ${addedEntries.length} file${addedEntries.length === 1 ? '' : 's'}.`);
+      }
+    } catch (err) {
+      setWorkspaceError(err instanceof ApiError ? err.message : 'Unable to add files.');
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function handleReplaceFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const targetId = replaceTargetIdRef.current;
+    replaceTargetIdRef.current = null;
+    if (!e.target.files || !targetId || !sessionKey || !editTokenHex || !manifest || actionBusy) return;
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+
+    if (file.size === 0 || file.size > MAX_FILE_BYTES) {
+      setWorkspaceError('Replacement file must be between 1 byte and 50 MB.');
+      return;
+    }
+
+    setActionBusy(true);
+    setWorkspaceError(null);
+    setStatusMessage(`Replacing with ${file.name}...`);
+    try {
+      const newId = crypto.randomUUID();
+      const raw = await file.arrayBuffer();
+      const encrypted = await encryptBytes(sessionKey, raw);
+      const presign = await presignFileUpload(vaultId, editTokenHex, {
+        fileId: newId,
+        sizeBytes: encrypted.ciphertext.byteLength,
+      });
+      await uploadEncryptedBlob(presign.uploadUrl, encrypted.ciphertext);
+
+      const nextFiles = manifest.files.map((item) =>
+        item.id === targetId
+          ? {
+              id: newId,
+              name: file.name,
+              mimeType: file.type || 'application/octet-stream',
+              size: file.size,
+              iv: encrypted.ivBase64,
+              uploadedAt: new Date().toISOString(),
+            }
+          : item
+      );
+
+      const ok = await saveManifest({ ...manifest, files: nextFiles }, [newId]);
+      if (ok) {
+        await deleteVaultFile(vaultId, targetId, editTokenHex).catch(() => undefined);
+        setStatusMessage(`Replaced file with ${file.name}.`);
+      }
+    } catch (err) {
+      setWorkspaceError(err instanceof ApiError ? err.message : 'Failed to replace file.');
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function handleRenameConfirm(fileId: string) {
+    if (!manifest || actionBusy) return;
+    const trimmed = renameDraft.trim();
+    if (!trimmed) {
+      setRenamingId(null);
+      return;
+    }
+    setActionBusy(true);
+    setWorkspaceError(null);
+    try {
+      const nextFiles = manifest.files.map((f) => (f.id === fileId ? { ...f, name: trimmed } : f));
+      const ok = await saveManifest({ ...manifest, files: nextFiles });
+      if (ok) {
+        setRenamingId(null);
+        setStatusMessage('Filename updated.');
+      }
+    } catch (err) {
+      setWorkspaceError(err instanceof ApiError ? err.message : 'Failed to rename file.');
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function handleDeleteFileConfirm() {
+    if (!deleteFileTarget || !manifest || !editTokenHex || actionBusy) return;
+    setActionBusy(true);
+    setWorkspaceError(null);
+    try {
+      const nextFiles = manifest.files.filter((f) => f.id !== deleteFileTarget.id);
+      const ok = await saveManifest({ ...manifest, files: nextFiles });
+      if (ok) {
+        await deleteVaultFile(vaultId, deleteFileTarget.id, editTokenHex);
+        setStatusMessage(`Deleted ${deleteFileTarget.name}.`);
+        setDeleteFileTarget(null);
+      }
+    } catch (err) {
+      setWorkspaceError(err instanceof ApiError ? err.message : 'Failed to delete file.');
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function handleDeleteVaultConfirm() {
+    if (!editTokenHex || actionBusy) return;
+    setActionBusy(true);
+    setWorkspaceError(null);
+    try {
+      await deleteVault(vaultId, editTokenHex);
+      lockVault();
+      onNavigate('/');
+    } catch (err) {
+      setWorkspaceError(err instanceof ApiError ? err.message : 'Failed to delete vault.');
+      setActionBusy(false);
+    }
+  }
+
+  async function decryptFileEntry(entry: ManifestFileEntry): Promise<ArrayBuffer> {
+    if (!sessionKey) throw new Error('Vault is locked.');
+    const dl = await getFileDownloadUrl(vaultId, entry.id);
+    const cipher = await downloadEncryptedBlob(dl.downloadUrl);
+    return decryptBytes(sessionKey, cipher, entry.iv);
+  }
+
+  async function handlePreview(entry: ManifestFileEntry) {
+    closePreview();
+    setPreviewLoading(true);
+    setPreviewError(null);
+    try {
+      const plain = await decryptFileEntry(entry);
+      const kind = getPreviewKind(entry.mimeType, entry.name);
+      if (kind === 'text') {
+        const text = new TextDecoder().decode(plain);
+        setPreview({ entry, kind, objectUrl: null, textContent: text });
+      } else if (kind === 'none') {
+        setPreview({ entry, kind, objectUrl: null, textContent: null });
+      } else {
+        const blob = new Blob([plain], { type: entry.mimeType || 'application/octet-stream' });
+        const objectUrl = URL.createObjectURL(blob);
+        setPreview({ entry, kind, objectUrl, textContent: null });
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'OperationError') {
+        setPreviewError('This file failed integrity verification and may be corrupted.');
+      } else {
+        setPreviewError(
+          err instanceof ApiError ? err.message : 'Unable to decrypt or download this file.'
+        );
+      }
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
+
+  async function handleDownload(entry: ManifestFileEntry) {
+    setWorkspaceError(null);
+    setStatusMessage(`Decrypting ${entry.name}...`);
+    try {
+      const plain = await decryptFileEntry(entry);
+      const blob = new Blob([plain], { type: entry.mimeType || 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = entry.name;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setStatusMessage(`Downloaded ${entry.name}.`);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'OperationError') {
+        setWorkspaceError(`"${entry.name}" failed integrity verification and may be corrupted.`);
+      } else {
+        setWorkspaceError(
+          err instanceof ApiError ? err.message : `Unable to download "${entry.name}".`
+        );
+      }
+    }
+  }
+
+  const filteredFiles = useMemo(() => {
+    if (!manifest) return [];
+    const query = searchQuery.trim().toLowerCase();
+    const list = query
+      ? manifest.files.filter(
+          (f) =>
+            f.name.toLowerCase().includes(query) ||
+            f.mimeType.toLowerCase().includes(query)
+        )
+      : [...manifest.files];
+
+    list.sort((a, b) => {
+      if (sortBy === 'size') return b.size - a.size;
+      if (sortBy === 'date') return Date.parse(b.uploadedAt) - Date.parse(a.uploadedAt);
+      return a.name.localeCompare(b.name);
+    });
+    return list;
+  }, [manifest, searchQuery, sortBy]);
+
+  const totalPlaintextBytes = useMemo(
+    () => (manifest ? manifest.files.reduce((sum, f) => sum + f.size, 0) : 0),
+    [manifest]
+  );
+
+  // Loading skeleton matching layout geometry
+  if (loadingMeta) {
+    return (
+      <div className="max-w-[520px] space-y-6" aria-busy="true" aria-label="Loading vault">
+        <div
+          className="h-8 w-56 radius-token animate-pulse"
+          style={{ backgroundColor: 'var(--bg-subtle)' }}
+        />
+        <div
+          className="h-4 w-72 radius-token animate-pulse"
+          style={{ backgroundColor: 'var(--bg-subtle)' }}
+        />
+        <div
+          className="h-11 w-full radius-token animate-pulse"
+          style={{ backgroundColor: 'var(--bg-subtle)' }}
+        />
+        <div
+          className="h-11 w-36 radius-token animate-pulse"
+          style={{ backgroundColor: 'var(--bg-subtle)' }}
+        />
+      </div>
+    );
+  }
+
+  // Not found / expired state
+  if (notFoundError || !meta) {
+    return (
+      <div className="max-w-[560px] space-y-4">
+        <h1 className="text-2xl font-semibold">Vault unavailable</h1>
+        <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+          {notFoundError ?? 'This vault could not be loaded.'}
+        </p>
+        <p className="text-xs font-mono-tabular" style={{ color: 'var(--text-muted)' }}>
+          Requested ID: {vaultId}
+        </p>
+        <div className="pt-2">
+          <button
+            type="button"
+            onClick={() => onNavigate('/')}
+            className="btn-transition px-4 min-h-[44px] radius-token text-sm font-medium"
+            style={{
+              backgroundColor: 'var(--accent-primary)',
+              color: 'var(--accent-fg)',
+            }}
+          >
+            Create a New Vault
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Screen 3: Decryption Gate
+  if (!manifest || !sessionKey) {
+    return (
+      <div className="max-w-[480px] space-y-8">
+        <div className="space-y-2">
+          <h1 className="text-2xl sm:text-3xl font-semibold">Open encrypted vault</h1>
+          <div
+            className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <span className="font-mono-tabular">{vaultId}</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">Expires {formatDate(meta.expiresAt)}</span>
+          </div>
+        </div>
+
+        <form onSubmit={handleDecryptSubmit} className="space-y-5">
+          <div className="space-y-1.5">
+            <label htmlFor="gate-passphrase" className="block text-sm font-medium">
+              Passphrase
+            </label>
+            <div className="flex items-stretch gap-2">
+              <input
+                id="gate-passphrase"
+                type={showPassphrase ? 'text' : 'password'}
+                autoComplete="current-password"
+                spellCheck={false}
+                value={passphrase}
+                disabled={unlocking}
+                onChange={(e) => {
+                  setPassphrase(e.target.value);
+                  if (gateError) setGateError(null);
+                }}
+                placeholder="Enter vault passphrase"
+                className="font-mono-tabular flex-1 min-w-0 px-3.5 min-h-[44px] radius-token border text-sm"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: gateError ? 'var(--status-danger)' : 'var(--border-hairline)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassphrase((v) => !v)}
+                aria-label={showPassphrase ? 'Hide passphrase' : 'Show passphrase'}
+                className="btn-transition flex items-center justify-center min-w-[44px] min-h-[44px] radius-token border shrink-0 hover:bg-[var(--bg-subtle)]"
+                style={{
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                {showPassphrase ? <EyeOffIcon className="w-4 h-4" /> : <EyeIcon className="w-4 h-4" />}
+              </button>
+            </div>
+            {gateError && (
+              <p className="text-sm pt-1" role="alert" style={{ color: 'var(--status-danger)' }}>
+                {gateError}
+              </p>
+            )}
+          </div>
+
+          <button
+            type="submit"
+            disabled={unlocking}
+            className="btn-transition px-5 min-h-[44px] radius-token text-sm font-medium whitespace-nowrap disabled:opacity-60"
+            style={{
+              backgroundColor: 'var(--accent-primary)',
+              color: 'var(--accent-fg)',
+            }}
+          >
+            {unlocking ? 'Decrypting locally...' : 'Decrypt Vault'}
+          </button>
+        </form>
+
+        <div
+          className="pt-6 border-t flex items-center justify-between gap-4 text-xs"
+          style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }}
+        >
+          <span>Decryption runs strictly in your browser.</span>
+          <button
+            type="button"
+            onClick={() => setReportOpen(true)}
+            className="btn-transition hover:underline whitespace-nowrap min-h-[36px]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            Report vault
+          </button>
+        </div>
+
+        <ReportModal open={reportOpen} onClose={() => setReportOpen(false)} vaultId={vaultId} />
+      </div>
+    );
+  }
+
+  // Screen 4: Decrypted Vault Workspace
+  return (
+    <div className="space-y-8">
+      <input
+        ref={addInputRef}
+        type="file"
+        multiple
+        onChange={handleAddFiles}
+        className="sr-only"
+      />
+      <input
+        ref={replaceInputRef}
+        type="file"
+        onChange={handleReplaceFileChange}
+        className="sr-only"
+      />
+
+      {/* Workspace Header */}
+      <section className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+        <div className="space-y-2 min-w-0">
+          {editingTitle ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={titleDraft}
+                maxLength={120}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleSaveTitle();
+                  if (e.key === 'Escape') setEditingTitle(false);
+                }}
+                autoFocus
+                className="text-2xl font-semibold px-2.5 py-1 min-h-[44px] radius-token border"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--accent-primary)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => void handleSaveTitle()}
+                disabled={actionBusy}
+                className="btn-transition px-3 min-h-[44px] radius-token text-xs font-medium"
+                style={{
+                  backgroundColor: 'var(--accent-primary)',
+                  color: 'var(--accent-fg)',
+                }}
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingTitle(false)}
+                className="btn-transition px-3 min-h-[44px] radius-token border text-xs font-medium"
+                style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <h1 className="text-2xl sm:text-3xl font-semibold truncate">
+              <button
+                type="button"
+                onClick={() => {
+                  setTitleDraft(manifest.vaultName);
+                  setEditingTitle(true);
+                }}
+                className="text-left hover:underline focus-visible:outline-2"
+                title="Click to rename folder"
+              >
+                {manifest.vaultName}
+              </button>
+            </h1>
+          )}
+
+          <div
+            className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <span className="font-mono-tabular">{vaultId}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono-tabular">
+              {formatBytes(totalPlaintextBytes)} / {formatBytes(MAX_VAULT_BYTES)}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">
+              {manifest.files.length} file{manifest.files.length === 1 ? '' : 's'}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">Expires {formatDate(meta.expiresAt)}</span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={actionBusy}
+            onClick={() => addInputRef.current?.click()}
+            className="btn-transition inline-flex items-center gap-1.5 px-3.5 min-h-[44px] radius-token text-sm font-medium whitespace-nowrap disabled:opacity-60"
+            style={{
+              backgroundColor: 'var(--accent-primary)',
+              color: 'var(--accent-fg)',
+            }}
+          >
+            <UploadIcon className="w-4 h-4" />
+            Add Files
+          </button>
+          <button
+            type="button"
+            onClick={() => setShareOpen(true)}
+            className="btn-transition inline-flex items-center gap-1.5 px-3.5 min-h-[44px] radius-token border text-sm font-medium whitespace-nowrap hover:bg-[var(--bg-subtle)]"
+            style={{
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <ShareIcon className="w-4 h-4" />
+            Share
+          </button>
+          <button
+            type="button"
+            onClick={lockVault}
+            className="btn-transition inline-flex items-center gap-1.5 px-3.5 min-h-[44px] radius-token border text-sm font-medium whitespace-nowrap hover:bg-[var(--bg-subtle)]"
+            style={{
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <LockIcon className="w-4 h-4" />
+            Lock Vault
+          </button>
+        </div>
+      </section>
+
+      {/* Conflict Banner */}
+      {conflictDetected && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-4 px-4 py-3 radius-token border"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--status-warning)',
+          }}
+        >
+          <p className="text-sm" style={{ color: 'var(--status-warning)' }}>
+            This vault was updated from another device. Reload to fetch the latest file list before saving changes.
+          </p>
+          <button
+            type="button"
+            onClick={() => void reloadLatestManifest()}
+            disabled={actionBusy}
+            className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[40px] radius-token border text-xs font-medium whitespace-nowrap"
+            style={{ borderColor: 'var(--status-warning)', color: 'var(--text-primary)' }}
+          >
+            <RefreshIcon className="w-3.5 h-3.5" />
+            Reload latest
+          </button>
+        </div>
+      )}
+
+      {/* Filter & Sort Bar */}
+      <section
+        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-6 border-t"
+        style={{ borderColor: 'var(--border-hairline)' }}
+      >
+        <div className="relative flex-1 max-w-sm">
+          <SearchIcon className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none opacity-60" />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Filter by name or type"
+            aria-label="Filter files"
+            className="w-full pl-9 pr-3 min-h-[44px] radius-token border text-sm"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-primary)',
+            }}
+          />
+        </div>
+
+        <div className="flex items-center gap-3">
+          <div aria-live="polite" className="text-xs hidden sm:block" style={{ color: 'var(--text-muted)' }}>
+            {statusMessage}
+          </div>
+          <label htmlFor="sort-select" className="sr-only">
+            Sort files
+          </label>
+          <select
+            id="sort-select"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as SortKey)}
+            className="px-3 min-h-[44px] radius-token border text-sm"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <option value="name">Sort: Name</option>
+            <option value="size">Sort: Size</option>
+            <option value="date">Sort: Date</option>
+          </select>
+        </div>
+      </section>
+
+      {workspaceError && (
+        <p className="text-sm" role="alert" style={{ color: 'var(--status-danger)' }}>
+          {workspaceError}
+        </p>
+      )}
+
+      {/* File Table */}
+      <section>
+        {filteredFiles.length === 0 ? (
+          <div
+            className="py-14 px-6 border-t border-b text-left space-y-3"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <p className="text-sm font-medium">
+              {manifest.files.length === 0 ? 'This vault has no files yet.' : 'No files match your filter.'}
+            </p>
+            <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+              {manifest.files.length === 0
+                ? 'Add files to encrypt and store them inside this folder.'
+                : 'Clear the search field to show all encrypted files.'}
+            </p>
+            {manifest.files.length === 0 && (
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => addInputRef.current?.click()}
+                  className="btn-transition px-4 min-h-[44px] radius-token border text-sm font-medium"
+                  style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
+                >
+                  Add First File
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="overflow-x-auto border-t border-b" style={{ borderColor: 'var(--border-hairline)' }}>
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr
+                  className="border-b text-xs font-medium"
+                  style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}
+                >
+                  <th className="py-3 pr-4 font-medium">Name</th>
+                  <th className="py-3 px-4 font-medium whitespace-nowrap">Type</th>
+                  <th className="py-3 px-4 font-medium text-right whitespace-nowrap">Size</th>
+                  <th className="py-3 px-4 font-medium whitespace-nowrap hidden md:table-cell">Uploaded</th>
+                  <th className="py-3 pl-4 font-medium text-right whitespace-nowrap">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y" style={{ borderColor: 'var(--border-hairline)' }}>
+                {filteredFiles.map((entry) => (
+                  <tr
+                    key={entry.id}
+                    className="hover:bg-[var(--bg-surface)]"
+                    style={{ borderColor: 'var(--border-hairline)' }}
+                  >
+                    <td className="py-2.5 pr-4 min-w-[200px] max-w-[340px]">
+                      {renamingId === entry.id ? (
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={renameDraft}
+                            maxLength={255}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') void handleRenameConfirm(entry.id);
+                              if (e.key === 'Escape') setRenamingId(null);
+                            }}
+                            autoFocus
+                            className="px-2.5 min-h-[38px] flex-1 min-w-0 radius-token border text-sm"
+                            style={{
+                              backgroundColor: 'var(--bg-canvas)',
+                              borderColor: 'var(--accent-primary)',
+                              color: 'var(--text-primary)',
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleRenameConfirm(entry.id)}
+                            className="btn-transition px-2.5 min-h-[38px] radius-token text-xs font-medium"
+                            style={{ backgroundColor: 'var(--accent-primary)', color: 'var(--accent-fg)' }}
+                          >
+                            Save
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handlePreview(entry)}
+                          className="text-sm font-medium truncate max-w-full block text-left hover:underline min-h-[40px]"
+                        >
+                          {entry.name}
+                        </button>
+                      )}
+                    </td>
+                    <td
+                      className="py-2.5 px-4 text-xs font-mono-tabular whitespace-nowrap"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {getShortMimeLabel(entry.mimeType, entry.name)}
+                    </td>
+                    <td
+                      className="py-2.5 px-4 text-xs font-mono-tabular text-right whitespace-nowrap"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {formatBytes(entry.size)}
+                    </td>
+                    <td
+                      className="py-2.5 px-4 text-xs tabular-nums whitespace-nowrap hidden md:table-cell"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {formatDate(entry.uploadedAt)}
+                    </td>
+                    <td className="py-2.5 pl-4 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => void handlePreview(entry)}
+                          aria-label={`Preview ${entry.name}`}
+                          className="btn-transition px-2.5 min-h-[40px] radius-token text-xs font-medium hover:bg-[var(--bg-subtle)]"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          Preview
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDownload(entry)}
+                          aria-label={`Download ${entry.name}`}
+                          className="btn-transition inline-flex items-center justify-center min-w-[40px] min-h-[40px] radius-token hover:bg-[var(--bg-subtle)]"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          <DownloadIcon className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRenamingId(entry.id);
+                            setRenameDraft(entry.name);
+                          }}
+                          disabled={actionBusy}
+                          className="btn-transition px-2.5 min-h-[40px] radius-token text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          Rename
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            replaceTargetIdRef.current = entry.id;
+                            replaceInputRef.current?.click();
+                          }}
+                          disabled={actionBusy}
+                          className="btn-transition px-2.5 min-h-[40px] radius-token text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          Replace
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteFileTarget(entry)}
+                          disabled={actionBusy}
+                          aria-label={`Delete ${entry.name}`}
+                          className="btn-transition inline-flex items-center justify-center min-w-[40px] min-h-[40px] radius-token hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                          style={{ color: 'var(--status-danger)' }}
+                        >
+                          <TrashIcon className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Danger / Report Footer Row */}
+      <section className="flex flex-wrap items-center justify-between gap-4 pt-2 text-xs">
+        <button
+          type="button"
+          onClick={() => setReportOpen(true)}
+          className="btn-transition hover:underline min-h-[40px]"
+          style={{ color: 'var(--text-muted)' }}
+        >
+          Report vault
+        </button>
+        <button
+          type="button"
+          onClick={() => setDeleteVaultOpen(true)}
+          disabled={actionBusy}
+          className="btn-transition px-3 min-h-[44px] radius-token border text-xs font-medium hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+          style={{
+            borderColor: 'var(--border-hairline)',
+            color: 'var(--status-danger)',
+          }}
+        >
+          Delete Vault Permanently
+        </button>
+      </section>
+
+      <PreviewModal
+        preview={preview}
+        loading={previewLoading}
+        error={previewError}
+        onClose={closePreview}
+        onDownload={(entry) => void handleDownload(entry)}
+      />
+
+      <VaultCreatedModal
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        vaultId={vaultId}
+        expiresAt={meta.expiresAt}
+        title="Share vault link"
+      />
+
+      <ReportModal open={reportOpen} onClose={() => setReportOpen(false)} vaultId={vaultId} />
+
+      <ConfirmModal
+        open={Boolean(deleteFileTarget)}
+        onClose={() => setDeleteFileTarget(null)}
+        onConfirm={() => void handleDeleteFileConfirm()}
+        title="Delete file"
+        description={
+          deleteFileTarget
+            ? `Permanently delete "${deleteFileTarget.name}" from this encrypted vault? This cannot be undone.`
+            : ''
+        }
+        confirmLabel="Delete File"
+        busy={actionBusy}
+        destructive
+      />
+
+      <ConfirmModal
+        open={deleteVaultOpen}
+        onClose={() => setDeleteVaultOpen(false)}
+        onConfirm={() => void handleDeleteVaultConfirm()}
+        title="Delete entire vault"
+        description="All encrypted files and metadata for this vault will be permanently removed."
+        confirmLabel="Delete Vault"
+        busy={actionBusy}
+        destructive
+      />
+    </div>
+  );
+}

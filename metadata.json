@@ -1,0 +1,5 @@
+{
+  "name": "VaultLink",
+  "description": "Zero-knowledge, passphrase-encrypted cloud folders built with client-side Web Crypto.",
+  "requestFramePermissions": []
+}
