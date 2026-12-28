@@ -1,5 +1,8 @@
 {
   "name": "VaultLink",
   "description": "Zero-knowledge, passphrase-encrypted cloud folders built with client-side Web Crypto.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }
