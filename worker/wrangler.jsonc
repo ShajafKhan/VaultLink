@@ -26,6 +26,6 @@
   },
   "vars": {
   "ENVIRONMENT": "production",
-  "APP_URL": "https://vaultlink-e9q.pages.dev"
+  "APP_URL": "https://vaultlink-app.pages.dev"
 }
 }
