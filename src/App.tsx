@@ -230,22 +230,6 @@ export function App() {
                 className="flex items-center gap-4 sm:gap-6 text-sm"
               >
                 <a
-                  href="/"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate('/');
-                  }}
-                  aria-current={route.page === 'home' ? 'page' : undefined}
-                  className={`btn-transition whitespace-nowrap shrink-0 min-h-[44px] inline-flex items-center ${
-                    route.page === 'home' ? 'nav-link-active font-medium' : 'hover:underline'
-                  }`}
-                  style={{
-                    color: route.page === 'home' ? 'var(--text-primary)' : 'var(--text-secondary)',
-                  }}
-                >
-                  Home
-                </a>
-                <a
                   href="/new"
                   onClick={(e) => {
                     e.preventDefault();
