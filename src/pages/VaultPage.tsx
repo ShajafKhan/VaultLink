@@ -172,7 +172,6 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     setShareOpen(false);
     setReportOpen(false);
     setDeleteFileTarget(null);
-    setDeleteVaultOpen(false);
     replaceTargetIdRef.current = null;
   }, [revokeActiveUrl, revokeAllDownloadUrls]);
 
