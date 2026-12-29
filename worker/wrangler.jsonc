@@ -25,6 +25,6 @@
     "crons": ["0 3 * * *"]
   },
   "vars": {
-    "ENVIRONMENT": "development"
+    "ENVIRONMENT": "production"
   }
 }
