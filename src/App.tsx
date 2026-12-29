@@ -118,7 +118,7 @@ export function App() {
                 e.preventDefault();
                 navigate('/');
               }}
-              className="text-base font-semibold tracking-tight whitespace-nowrap shrink-0"
+              className="text-base font-semibold tracking-tight whitespace-nowrap shrink-0 min-h-[44px] inline-flex items-center"
               style={{ color: 'var(--text-primary)' }}
             >
               VaultLink

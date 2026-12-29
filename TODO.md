@@ -13,16 +13,19 @@
   - [x] Add Vitest unit tests for `src/crypto/engine.ts` (PBKDF2 600k + HKDF separation, UTF-8 hex `editTokenHashHex`, unique 12-byte IVs, `"vaultlink:ok"` canary rejection vs corrupted data, safe preview MIME allowlist).
   - [x] Add Vitest unit tests for `src/shared/schemas.ts` validation boundaries.
   - [x] Add API integration tests covering create, decrypt, `403` bad edit token, `409 Conflict` version race, `413` quota overflow rollback safety, report, and admin takedown.
-- [ ] **Cloudflare Workers + D1 + R2 Migration (`docs/ARCHITECTURE.md`)**
+- [x] **Cloudflare Workers + D1 + R2 Migration (`docs/ARCHITECTURE.md`)**
   - [x] Scaffold `worker/` with `wrangler.toml` / `wrangler.jsonc` and D1 migration `migrations/0001_init.sql` (including indexes on `expires_at`, `(vault_id, status)`, and `abuse_reports.vault_id`).
   - [x] Port all API endpoints and RFC 7807 error helpers from `server.ts` to Cloudflare Worker + D1 transactions + R2 blob storage (`50 MB/file`, `250 MB/vault`).
   - [x] Update `GET /health` to verify live D1 and R2 bindings.
   - [x] Implement daily Cloudflare Cron Trigger (`0 3 * * *`) to purge expired vaults, abandoned uninitialized vaults, and orphaned `'pending'` R2 blobs.
-  - [ ] Verify end-to-end against `wrangler dev --local`, then remove ephemeral `server.ts` and Express dependencies. (Local `wrangler dev --local` parity passed; retaining `server.ts` until `vite` dev/test cutover is approved.)
+  - [x] Provision live D1 (`vaultlink-db`), R2 (`vaultlink-blobs`), Worker (`vaultlink-api`), and Pages (`vaultlink-app`) with `public/_headers` security headers and verified live E2E flows.
+  - [ ] Retain `server.ts` + Express for `tests/api.test.ts` until test cutover is explicitly approved.
 
 ## Next (Release Gates & Optional Dashboard)
 - [ ] **End-to-End Verification & Release Gates**
-  - [ ] Add Playwright E2E tests covering create, wrong passphrase, decrypt, preview (with blob URL revocation), rename, replace, delete, `409 Conflict` reload, report, and Lock Vault.
+  - [x] Live browser verification across create, wrong passphrase, decrypt, text/PNG/PDF `blob:` previews, add/rename/replace, 2-tab `409 Conflict` + reload, theme toggle, mobile `390x844`, Report modal render, and delete.
+  - [x] Add Worker integration tests (`tests/worker.test.ts`) covering API CSP, `Content-Length` pre-check, compensating D1 rollback on R2 failure, and cross-vault `fileId` collision `409`.
+  - [ ] Add checked-in Playwright E2E suite for CI, enable Turnstile (`VITE_TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY`), bind custom domain + `workers_dev: false`, confirm `03:00 UTC` cron log (`scheduled_cleanup_complete`), and tag `v1.0.0`.
   - [ ] Run `npm audit`, Lighthouse accessibility/performance audit (WCAG AA, zero CLS, zero FOUC), and complete `docs/DEPLOY.md` checklist.
 - [ ] **Optional Google OAuth Dashboard**
   - [ ] Implement `/api/auth/google`, `/api/auth/google/callback`, `/api/auth/logout` (`HttpOnly; Secure; SameSite=Lax` D1 sessions), and `GET /api/dashboard/vaults`.

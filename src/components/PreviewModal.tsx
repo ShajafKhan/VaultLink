@@ -81,7 +81,7 @@ export function PreviewModal({
               className="w-full overflow-hidden radius-token border"
               style={{
                 borderColor: 'var(--border-hairline)',
-                aspectRatio: '4 / 3',
+                height: 'min(60vh, 560px)',
               }}
             >
               <iframe

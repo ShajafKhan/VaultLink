@@ -367,6 +367,11 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
       setManifest(decrypted);
       setManifestVersion(latestMeta.manifestVersion);
       setConflictDetected(false);
+      setRenamingId(null);
+      setRenameDraft('');
+      setEditingTitle(false);
+      setTitleDraft('');
+      setDeleteFileTarget(null);
       setStatusMessage('Vault reloaded.');
     } catch (err) {
       setWorkspaceError(
@@ -966,7 +971,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
                   setTitleDraft(manifest.vaultName);
                   setEditingTitle(true);
                 }}
-                className="text-left hover:underline focus-visible:outline-2"
+                className="text-left hover:underline focus-visible:outline-2 min-h-[44px] inline-flex items-center"
                 title="Click to rename folder"
               >
                 {manifest.vaultName}

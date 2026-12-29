@@ -155,7 +155,7 @@ export function ReportModal({ open, onClose, vaultId }: ReportModalProps) {
               className="btn-transition px-4 min-h-[44px] radius-token text-sm font-medium disabled:opacity-60"
               style={{
                 backgroundColor: 'var(--status-danger)',
-                color: 'oklch(0.98 0.005 25)',
+                color: 'var(--danger-fg)',
               }}
             >
               {submitting ? 'Submitting...' : 'Submit Report'}

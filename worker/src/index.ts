@@ -94,25 +94,13 @@ function resolveAllowedOrigin(env: Env): string | null {
 
 function baseSecurityHeaders(env: Env, requestId: string, origin: string | null): Headers {
   const isProd = env.ENVIRONMENT === 'production';
-  const cspDirectives = [
-    "default-src 'self'",
-    "base-uri 'self'",
-    "object-src 'self' blob:",
-    "frame-ancestors 'self'",
-    "frame-src 'self' blob: https://challenges.cloudflare.com",
-    "img-src 'self' data: blob:",
-    "media-src 'self' blob:",
-    "font-src 'self' https://fonts.gstatic.com",
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com",
-    "connect-src 'self' https://challenges.cloudflare.com",
-  ].join('; ');
+  const cspDirectives = "default-src 'none'; frame-ancestors 'none'";
 
   const headers = new Headers({
     'X-Request-Id': requestId,
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
-    'X-Frame-Options': 'SAMEORIGIN',
+    'X-Frame-Options': 'DENY',
     'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
     'Content-Security-Policy': cspDirectives,
     'Cache-Control': 'no-store',
@@ -395,6 +383,41 @@ async function handleRequest(
       );
     }
 
+    const rawContentLength = request.headers.get('Content-Length');
+    const declaredLength =
+      rawContentLength !== null && rawContentLength.trim() !== '' ? Number(rawContentLength) : NaN;
+    const maxAllowedBytes =
+      record.kind === 'manifest' ? MAX_MANIFEST_BYTES : MAX_ENCRYPTED_FILE_BYTES;
+    if (Number.isFinite(declaredLength) && declaredLength > maxAllowedBytes) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        413,
+        record.kind === 'manifest' ? 'manifest-too-large' : 'file-too-large',
+        record.kind === 'manifest' ? 'Manifest too large' : 'File too large',
+        record.kind === 'manifest'
+          ? 'Encrypted manifest exceeds maximum allowed size.'
+          : 'File exceeds the 50 MB limit.'
+      );
+    }
+    if (
+      record.kind === 'file' &&
+      record.expected_size_bytes !== null &&
+      Number.isFinite(declaredLength) &&
+      declaredLength !== record.expected_size_bytes
+    ) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        400,
+        'size-mismatch',
+        'Upload size mismatch',
+        'Uploaded blob size does not match reserved size.'
+      );
+    }
+
     const body = await request.arrayBuffer();
     if (body.byteLength === 0) {
       return problemResponse(
@@ -520,9 +543,26 @@ async function handleRequest(
         );
       }
 
-      await env.VAULT_BUCKET.put(manifestBlobKey(vault.id), body, {
-        httpMetadata: { contentType: 'application/octet-stream' },
-      });
+      try {
+        await env.VAULT_BUCKET.put(manifestBlobKey(vault.id), body, {
+          httpMetadata: { contentType: 'application/octet-stream' },
+        });
+      } catch (err) {
+        await env.DB.batch([
+          env.DB.prepare(
+            'UPDATE vaults SET manifest_iv = ?, manifest_version = ?, total_bytes = ?, manifest_ready = ? WHERE id = ? AND manifest_version = ?'
+          ).bind(
+            vault.manifest_iv,
+            vault.manifest_version,
+            vault.total_bytes,
+            vault.manifest_ready,
+            vault.id,
+            nextVersion
+          ),
+          env.DB.prepare('DELETE FROM blob_tokens WHERE token = ?').bind(token),
+        ]).catch(() => undefined);
+        throw err;
+      }
 
       if (!isInitial) {
         const statements: D1PreparedStatement[] = [];
@@ -1062,18 +1102,32 @@ async function handleRequest(
 
     const uploadToken = generateOpaqueToken();
     const nowMs = Date.now();
-    await env.DB.batch([
-      env.DB.prepare(
-        `INSERT INTO files (id, vault_id, size_bytes, status, created_at)
-         VALUES (?, ?, ?, 'pending', ?)
-         ON CONFLICT(id) DO UPDATE SET size_bytes = excluded.size_bytes, status = 'pending', created_at = excluded.created_at
-         WHERE files.vault_id = excluded.vault_id AND files.status != 'committed'`
-      ).bind(parsed.data.fileId, vaultId, parsed.data.sizeBytes, new Date(nowMs).toISOString()),
-      env.DB.prepare(
-        `INSERT INTO blob_tokens (token, mode, kind, vault_id, file_id, expected_size_bytes, used, expires_at_ms)
-         VALUES (?, 'upload', 'file', ?, ?, ?, 0, ?)`
-      ).bind(uploadToken, vaultId, parsed.data.fileId, parsed.data.sizeBytes, nowMs + TOKEN_TTL_MS),
-    ]);
+    const upsert = await env.DB.prepare(
+      `INSERT INTO files (id, vault_id, size_bytes, status, created_at)
+       VALUES (?, ?, ?, 'pending', ?)
+       ON CONFLICT(id) DO UPDATE SET size_bytes = excluded.size_bytes, status = 'pending', created_at = excluded.created_at
+       WHERE files.vault_id = excluded.vault_id AND files.status != 'committed'`
+    )
+      .bind(parsed.data.fileId, vaultId, parsed.data.sizeBytes, new Date(nowMs).toISOString())
+      .run();
+    if ((upsert.meta.changes ?? 0) === 0) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        409,
+        'file-exists',
+        'File ID already exists',
+        'Use a new file identifier when uploading or replacing a file.'
+      );
+    }
+
+    await env.DB.prepare(
+      `INSERT INTO blob_tokens (token, mode, kind, vault_id, file_id, expected_size_bytes, used, expires_at_ms)
+       VALUES (?, 'upload', 'file', ?, ?, ?, 0, ?)`
+    )
+      .bind(uploadToken, vaultId, parsed.data.fileId, parsed.data.sizeBytes, nowMs + TOKEN_TTL_MS)
+      .run();
 
     return jsonResponse(
       {

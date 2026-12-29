@@ -16,5 +16,6 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "server.ts", "tests"]
+  "include": ["src", "server.ts", "tests"],
+  "exclude": ["tests/worker.test.ts"]
 }

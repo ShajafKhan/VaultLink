@@ -43,7 +43,7 @@ export function ConfirmModal({
           className="btn-transition px-4 min-h-[44px] radius-token text-sm font-medium disabled:opacity-60"
           style={{
             backgroundColor: destructive ? 'var(--status-danger)' : 'var(--accent-primary)',
-            color: destructive ? 'oklch(0.98 0.005 25)' : 'var(--accent-fg)',
+            color: destructive ? 'var(--danger-fg)' : 'var(--accent-fg)',
           }}
         >
           {busy ? 'Working...' : confirmLabel}
