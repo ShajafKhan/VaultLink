@@ -22,12 +22,17 @@ export function ElasticScrollWrapper({ children }: ElasticScrollWrapperProps) {
     const el = containerRef.current;
     if (!el) return;
 
+    let rawPull = 0;
     let pullY = 0;
     let resetTimer: number | null = null;
     let touchStartY: number | null = null;
 
     const applyTransform = (offset: number, springBack: boolean) => {
       pullY = offset;
+      if (offset === 0) {
+        rawPull = 0;
+      }
+      el.style.willChange = offset === 0 && !springBack ? 'auto' : 'transform';
       el.style.transition = springBack
         ? 'transform 420ms cubic-bezier(0.22, 1.4, 0.36, 1)'
         : 'none';
@@ -58,8 +63,8 @@ export function ElasticScrollWrapper({ children }: ElasticScrollWrapperProps) {
       const pullingUp = e.deltaY > 0 && isAtBottom();
 
       if (pullingDown || pullingUp) {
-        const next = dampPull(pullY - e.deltaY * 0.45);
-        applyTransform(next, false);
+        rawPull = Math.max(-240, Math.min(240, rawPull - e.deltaY * 0.45));
+        applyTransform(dampPull(rawPull), false);
         scheduleSnapBack(100);
       } else if (pullY !== 0) {
         applyTransform(0, true);
@@ -78,8 +83,10 @@ export function ElasticScrollWrapper({ children }: ElasticScrollWrapperProps) {
       const delta = currentY - touchStartY;
 
       if (delta > 0 && isAtTop()) {
+        rawPull = delta;
         applyTransform(dampPull(delta), false);
       } else if (delta < 0 && isAtBottom()) {
+        rawPull = delta;
         applyTransform(dampPull(delta), false);
       }
     };
@@ -91,6 +98,13 @@ export function ElasticScrollWrapper({ children }: ElasticScrollWrapperProps) {
       }
     };
 
+    const onTransitionEnd = (e: TransitionEvent) => {
+      if (e.target === el && e.propertyName === 'transform' && pullY === 0) {
+        el.style.willChange = 'auto';
+      }
+    };
+
+    el.addEventListener('transitionend', onTransitionEnd);
     window.addEventListener('wheel', onWheel, { passive: true });
     window.addEventListener('touchstart', onTouchStart, { passive: true });
     window.addEventListener('touchmove', onTouchMove, { passive: true });
@@ -99,6 +113,7 @@ export function ElasticScrollWrapper({ children }: ElasticScrollWrapperProps) {
 
     return () => {
       if (resetTimer !== null) window.clearTimeout(resetTimer);
+      el.removeEventListener('transitionend', onTransitionEnd);
       window.removeEventListener('wheel', onWheel);
       window.removeEventListener('touchstart', onTouchStart);
       window.removeEventListener('touchmove', onTouchMove);
@@ -108,7 +123,7 @@ export function ElasticScrollWrapper({ children }: ElasticScrollWrapperProps) {
   }, []);
 
   return (
-    <div ref={containerRef} className="min-h-screen flex flex-col will-change-transform">
+    <div ref={containerRef} className="min-h-screen flex flex-col">
       {children}
     </div>
   );

@@ -67,6 +67,7 @@ const DEFAULT_FOLDER_NAME = 'Encrypted Folder';
 
 export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const dropzoneRef = useRef<HTMLDivElement>(null);
   const dragDepthRef = useRef(0);
   const [queuedFiles, setQueuedFiles] = useState<QueuedFile[]>([]);
   const [vaultName, setVaultName] = useState('');
@@ -133,7 +134,10 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
         ? window.location.host
         : 'vaultlink-app.pages.dev';
 
-  const previewUrl = `${previewHost}/v/${customSlug.trim() || suggestedSlug}`;
+  const trimmedSlugPreview = customSlug.trim();
+  const previewUrl = trimmedSlugPreview
+    ? `${previewHost}/v/${trimmedSlugPreview}`
+    : `Auto-generated ID (e.g. ${previewHost}/v/aB3xK9mP2q)`;
 
   function triggerDropFeedback() {
     setJustDropped(true);
@@ -141,6 +145,7 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
   }
 
   function addFiles(incoming: FileList | File[]) {
+    if (busy) return;
     const list = Array.from(incoming);
     if (list.length === 0) return;
 
@@ -191,12 +196,14 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
     e.preventDefault();
     dragDepthRef.current = 0;
     setDragActive(false);
+    if (busy) return;
     if (e.dataTransfer.files) {
       addFiles(e.dataTransfer.files);
     }
   }
 
   function removeFile(id: string) {
+    if (busy) return;
     setQueuedFiles((prev) => prev.filter((item) => item.id !== id));
     setFileError(null);
   }
@@ -259,6 +266,7 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
       return;
     }
     if (!hasFiles) {
+      dropzoneRef.current?.focus();
       return;
     }
 
@@ -474,8 +482,10 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
           />
 
           <div
+            ref={dropzoneRef}
             onDragEnter={(e) => {
               e.preventDefault();
+              if (busy) return;
               dragDepthRef.current += 1;
               setDragActive(true);
             }}
@@ -489,11 +499,13 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
               }
             }}
             onDrop={handleDrop}
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => {
+              if (!busy) fileInputRef.current?.click();
+            }}
             role="button"
             tabIndex={0}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
+              if (!busy && (e.key === 'Enter' || e.key === ' ')) {
                 e.preventDefault();
                 fileInputRef.current?.click();
               }
