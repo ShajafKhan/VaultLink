@@ -11,7 +11,7 @@
     {
       "binding": "DB",
       "database_name": "vaultlink-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "43849c0c-1616-4b7f-b7a3-652d098275a9",
       "migrations_dir": "migrations"
     }
   ],
