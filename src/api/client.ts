@@ -1,13 +1,14 @@
-import type {
-  AccessVaultResponse,
-  AppConfigResponse,
-  CommitManifestResponse,
-  CreateVaultResponse,
-  FileDownloadUrlResponse,
-  PresignFileResponse,
-  ProblemDetails,
-  ReportReason,
-  TtlDays,
+import {
+  type AccessVaultResponse,
+  accessVaultResponseSchema,
+  type AppConfigResponse,
+  type CommitManifestResponse,
+  type CreateVaultResponse,
+  type FileDownloadUrlResponse,
+  type PresignFileResponse,
+  type ProblemDetails,
+  type ReportReason,
+  type TtlDays,
 } from '../shared/schemas';
 
 export class ApiError extends Error {
@@ -147,10 +148,22 @@ export async function accessVault(
   vaultId: string,
   turnstileToken?: string
 ): Promise<AccessVaultResponse> {
-  return requestJson<AccessVaultResponse>(`/api/vaults/${encodeURIComponent(vaultId)}/access`, {
-    method: 'POST',
-    body: JSON.stringify(turnstileToken ? { turnstileToken } : {}),
-  });
+  const data = await requestJson<unknown>(
+    `/api/vaults/${encodeURIComponent(vaultId)}/access`,
+    {
+      method: 'POST',
+      body: JSON.stringify(turnstileToken ? { turnstileToken } : {}),
+    }
+  );
+  const parsed = accessVaultResponseSchema.safeParse(data);
+  if (!parsed.success) {
+    throw new ApiError({
+      status: 502,
+      title: 'Invalid vault metadata',
+      detail: 'Server returned malformed vault metadata.',
+    });
+  }
+  return parsed.data;
 }
 
 export async function presignFileUpload(
@@ -200,10 +213,11 @@ export async function getFileDownloadUrl(
 export async function deleteVaultFile(
   vaultId: string,
   fileId: string,
-  editTokenHex: string
+  editTokenHex: string,
+  expectedVersion: number
 ): Promise<void> {
   const res = await fetchWithTimeout(
-    `/api/vaults/${encodeURIComponent(vaultId)}/files/${encodeURIComponent(fileId)}`,
+    `/api/vaults/${encodeURIComponent(vaultId)}/files/${encodeURIComponent(fileId)}?expectedVersion=${encodeURIComponent(String(expectedVersion))}`,
     {
       method: 'DELETE',
       headers: { 'X-Edit-Token': editTokenHex },

@@ -112,6 +112,17 @@ export interface AccessVaultResponse {
   createdAt: string;
 }
 
+export const accessVaultResponseSchema = z.object({
+  vaultId: z.string().regex(VAULT_ID_REGEX),
+  salt: z.string().regex(BASE64_16_BYTES_REGEX),
+  manifestIv: z.string().regex(BASE64_12_BYTES_REGEX),
+  manifestVersion: z.number().int().min(1),
+  manifestDownloadUrl: z.string().min(1),
+  totalBytes: z.number().int().min(0),
+  expiresAt: z.string().min(1),
+  createdAt: z.string().min(1),
+});
+
 export interface PresignFileResponse {
   fileId: string;
   uploadUrl: string;

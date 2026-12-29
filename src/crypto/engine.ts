@@ -79,7 +79,15 @@ export async function deriveVaultKeys(
 ): Promise<DerivedVaultKeys> {
   const encoder = new TextEncoder();
   const passphraseBytes = encoder.encode(passphrase);
-  const saltBytes = base64ToBytes(saltBase64);
+  let saltBytes: Uint8Array<ArrayBuffer>;
+  try {
+    saltBytes = base64ToBytes(saltBase64);
+  } catch {
+    throw new CorruptedDataError('Vault salt is not valid base64.');
+  }
+  if (saltBytes.byteLength !== 16) {
+    throw new CorruptedDataError('Vault salt must be 16 bytes.');
+  }
 
   const pbkdf2Key = await crypto.subtle.importKey(
     'raw',
@@ -166,7 +174,15 @@ export async function decryptBytes(
   ciphertext: ArrayBuffer,
   ivBase64: string
 ): Promise<ArrayBuffer> {
-  const iv = base64ToBytes(ivBase64);
+  let iv: Uint8Array<ArrayBuffer>;
+  try {
+    iv = base64ToBytes(ivBase64);
+  } catch {
+    throw new CorruptedDataError('Encryption IV is not valid base64.');
+  }
+  if (iv.byteLength !== 12) {
+    throw new CorruptedDataError('Encryption IV must be 12 bytes.');
+  }
   return crypto.subtle.decrypt(
     {
       name: 'AES-GCM',

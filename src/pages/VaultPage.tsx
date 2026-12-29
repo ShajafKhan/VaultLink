@@ -70,6 +70,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const replaceTargetIdRef = useRef<string | null>(null);
   const activeObjectUrlRef = useRef<string | null>(null);
+  const downloadObjectUrlsRef = useRef<Map<string, number>>(new Map());
   const previewRequestIdRef = useRef(0);
   const metaRequestIdRef = useRef(0);
 
@@ -117,6 +118,14 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     }
   }, []);
 
+  const revokeAllDownloadUrls = useCallback(() => {
+    for (const [url, timerId] of downloadObjectUrlsRef.current.entries()) {
+      window.clearTimeout(timerId);
+      URL.revokeObjectURL(url);
+    }
+    downloadObjectUrlsRef.current.clear();
+  }, []);
+
   const closePreview = useCallback(() => {
     previewRequestIdRef.current += 1;
     revokeActiveUrl();
@@ -128,6 +137,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
   const lockVault = useCallback(() => {
     previewRequestIdRef.current += 1;
     revokeActiveUrl();
+    revokeAllDownloadUrls();
     setPreview(null);
     setPreviewError(null);
     setPreviewLoading(false);
@@ -141,16 +151,22 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     setStatusMessage('');
     setEditingTitle(false);
     setRenamingId(null);
-  }, [revokeActiveUrl]);
+  }, [revokeActiveUrl, revokeAllDownloadUrls]);
 
   // Ensure Object URLs are revoked directly on unmount without calling setState
   useEffect(() => {
+    const downloadUrls = downloadObjectUrlsRef.current;
     return () => {
       previewRequestIdRef.current += 1;
       if (activeObjectUrlRef.current) {
         URL.revokeObjectURL(activeObjectUrlRef.current);
         activeObjectUrlRef.current = null;
       }
+      for (const [url, timerId] of downloadUrls.entries()) {
+        window.clearTimeout(timerId);
+        URL.revokeObjectURL(url);
+      }
+      downloadUrls.clear();
     };
   }, []);
 
@@ -589,13 +605,22 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
       const plain = await decryptFileEntry(entry);
       const blob = new Blob([plain], { type: 'application/octet-stream' });
       const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = sanitizeFilename(entry.name);
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      try {
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = sanitizeFilename(entry.name);
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        const timerId = window.setTimeout(() => {
+          URL.revokeObjectURL(url);
+          downloadObjectUrlsRef.current.delete(url);
+        }, 1000);
+        downloadObjectUrlsRef.current.set(url, timerId);
+      } catch (clickErr) {
+        URL.revokeObjectURL(url);
+        throw clickErr;
+      }
       setStatusMessage(`Downloaded ${entry.name}.`);
     } catch (err) {
       if (err instanceof DOMException && err.name === 'OperationError') {

@@ -172,6 +172,13 @@ function runCleanup(): void {
 const cleanupTimer = setInterval(runCleanup, 60 * 60 * 1000);
 cleanupTimer.unref();
 
+function redactPath(rawPath: string): string {
+  return rawPath.replace(
+    /\/api\/blob\/(upload|download)\/[^/?#]+/gi,
+    '/api/blob/$1/[redacted]'
+  );
+}
+
 function sendProblem(
   req: Request,
   res: Response,
@@ -186,13 +193,22 @@ function sendProblem(
     title,
     status,
     detail,
-    instance: req.originalUrl,
+    instance: redactPath(req.originalUrl),
     requestId,
   });
 }
 
 function checkRateLimit(bucketKey: string, maxRequests: number, windowMs: number): boolean {
   const now = Date.now();
+  if (rateLimits.size > 5000) {
+    for (const [key, bucket] of rateLimits.entries()) {
+      if (bucket.resetAtMs <= now) rateLimits.delete(key);
+    }
+    if (rateLimits.size > 10000) {
+      const oldestKey = rateLimits.keys().next().value;
+      if (oldestKey !== undefined) rateLimits.delete(oldestKey);
+    }
+  }
   const existing = rateLimits.get(bucketKey);
   if (!existing || existing.resetAtMs <= now) {
     rateLimits.set(bucketKey, { count: 1, resetAtMs: now + windowMs });
@@ -206,11 +222,7 @@ function checkRateLimit(bucketKey: string, maxRequests: number, windowMs: number
 }
 
 function getClientIp(req: Request): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.length > 0) {
-    return forwarded.split(',')[0].trim();
-  }
-  return req.socket.remoteAddress ?? 'unknown';
+  return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
 async function verifyTurnstileIfConfigured(token: string | undefined, remoteIp: string): Promise<boolean> {
@@ -253,13 +265,13 @@ function recalcTotalBytes(vaultId: string): number {
 }
 
 function logRequest(req: Request, status: number, durationMs: number, requestId: string): void {
-  // Structured JSON log without sensitive headers, passphrases, or bodies
+  // Structured JSON log without sensitive headers, passphrases, tokens, or bodies
   console.log(
     JSON.stringify({
       level: status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info',
       requestId,
       method: req.method,
-      path: req.path,
+      path: redactPath(req.path),
       status,
       durationMs,
       ts: new Date().toISOString(),
@@ -271,8 +283,25 @@ async function createApp(): Promise<express.Express> {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  const isProd = process.env.NODE_ENV === 'production';
 
-  // Baseline security headers (omitting X-Frame-Options so iframe preview works)
+  const cspDirectives = [
+    "default-src 'self'",
+    "base-uri 'self'",
+    "object-src 'self' blob:",
+    "frame-ancestors 'self'",
+    "frame-src 'self' blob: https://challenges.cloudflare.com",
+    "img-src 'self' data: blob:",
+    "media-src 'self' blob:",
+    "font-src 'self' https://fonts.gstatic.com",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com",
+    isProd
+      ? "connect-src 'self' https://challenges.cloudflare.com"
+      : "connect-src 'self' ws: wss: https://challenges.cloudflare.com",
+  ].join('; ');
+
+  // Security headers (same-origin framing allowed for inline PDF preview)
   app.use((req: Request, res: Response, next: NextFunction) => {
     const requestId = `req_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
     const start = Date.now();
@@ -280,6 +309,12 @@ async function createApp(): Promise<express.Express> {
     res.setHeader('X-Request-Id', requestId);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Content-Security-Policy', cspDirectives);
+    if (isProd) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
     res.on('finish', () => {
       if (req.path.startsWith('/api/') || req.path === '/health') {
         logRequest(req, res.statusCode, Date.now() - start, requestId);
@@ -296,6 +331,12 @@ async function createApp(): Promise<express.Express> {
       limit: MAX_ENCRYPTED_FILE_BYTES + 1024,
     }),
     (req: Request, res: Response) => {
+      const ip = getClientIp(req);
+      if (!checkRateLimit(`blob-upload:${ip}`, 120, 15 * 60 * 1000)) {
+        sendProblem(req, res, 429, 'rate-limited', 'Too many requests', 'Please wait before uploading more data.');
+        return;
+      }
+
       const token = String(req.params.token ?? '');
       const record = uploadTokens.get(token);
       if (!record || record.used || record.expiresAtMs <= Date.now()) {
@@ -335,26 +376,25 @@ async function createApp(): Promise<express.Express> {
         }
 
         const vaultFiles = filesByVault.get(vault.id) ?? new Map<string, StoredFileMeta>();
-        filesByVault.set(vault.id, vaultFiles);
+        const removedSet = new Set(record.removedFileIds ?? []);
+        const committedSet = new Set(record.committedFileIds ?? []);
 
-        if (!record.isInitialManifest) {
-          if (record.committedFileIds) {
-            for (const fId of record.committedFileIds) {
-              const meta = vaultFiles.get(fId);
-              if (meta && blobs.has(fileBlobKey(vault.id, fId))) {
-                meta.status = 'committed';
-              }
-            }
-          }
-          if (record.removedFileIds) {
-            for (const fId of record.removedFileIds) {
-              vaultFiles.delete(fId);
-              blobs.delete(fileBlobKey(vault.id, fId));
+        // Compute projected total non-destructively before mutating state
+        let nextTotalBytes = 0;
+        if (record.isInitialManifest) {
+          nextTotalBytes = recalcTotalBytes(vault.id);
+        } else {
+          for (const [fId, meta] of vaultFiles.entries()) {
+            if (removedSet.has(fId)) continue;
+            const willBeCommitted =
+              meta.status === 'committed' ||
+              (committedSet.has(fId) && blobs.has(fileBlobKey(vault.id, fId)));
+            if (willBeCommitted) {
+              nextTotalBytes += meta.sizeBytes;
             }
           }
         }
 
-        const nextTotalBytes = recalcTotalBytes(vault.id);
         if (nextTotalBytes > MAX_VAULT_BYTES) {
           record.used = true;
           uploadTokens.delete(token);
@@ -367,6 +407,21 @@ async function createApp(): Promise<express.Express> {
             'Total encrypted size exceeds the 250 MB limit.'
           );
           return;
+        }
+
+        filesByVault.set(vault.id, vaultFiles);
+        if (!record.isInitialManifest) {
+          for (const fId of committedSet) {
+            if (removedSet.has(fId)) continue;
+            const meta = vaultFiles.get(fId);
+            if (meta && blobs.has(fileBlobKey(vault.id, fId))) {
+              meta.status = 'committed';
+            }
+          }
+          for (const fId of removedSet) {
+            vaultFiles.delete(fId);
+            blobs.delete(fileBlobKey(vault.id, fId));
+          }
         }
 
         record.used = true;
@@ -419,6 +474,12 @@ async function createApp(): Promise<express.Express> {
   );
 
   app.get('/api/blob/download/:token', (req: Request, res: Response) => {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`blob-download:${ip}`, 240, 15 * 60 * 1000)) {
+      sendProblem(req, res, 429, 'rate-limited', 'Too many requests', 'Please wait before downloading more data.');
+      return;
+    }
+
     const token = String(req.params.token ?? '');
     const record = downloadTokens.get(token);
     if (!record || record.expiresAtMs <= Date.now()) {
@@ -592,6 +653,12 @@ async function createApp(): Promise<express.Express> {
   });
 
   app.post('/api/vaults/:id/files/presign', (req: Request, res: Response) => {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`presign:${ip}`, 120, 15 * 60 * 1000)) {
+      sendProblem(req, res, 429, 'rate-limited', 'Too many requests', 'Please wait before uploading more files.');
+      return;
+    }
+
     const vaultId = String(req.params.id ?? '');
     if (!VAULT_ID_REGEX.test(vaultId)) {
       sendProblem(req, res, 404, 'vault-not-found', 'Vault not found', 'Vault does not exist.');
@@ -685,6 +752,12 @@ async function createApp(): Promise<express.Express> {
   });
 
   app.put('/api/vaults/:id/manifest', (req: Request, res: Response) => {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`manifest:${ip}`, 120, 15 * 60 * 1000)) {
+      sendProblem(req, res, 429, 'rate-limited', 'Too many requests', 'Please wait before updating the manifest again.');
+      return;
+    }
+
     const vaultId = String(req.params.id ?? '');
     if (!VAULT_ID_REGEX.test(vaultId)) {
       sendProblem(req, res, 404, 'vault-not-found', 'Vault not found', 'Vault does not exist.');
@@ -776,6 +849,12 @@ async function createApp(): Promise<express.Express> {
   });
 
   app.get('/api/vaults/:id/files/:fileId', (req: Request, res: Response) => {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`file-dl:${ip}`, 240, 15 * 60 * 1000)) {
+      sendProblem(req, res, 429, 'rate-limited', 'Too many requests', 'Please wait before requesting more downloads.');
+      return;
+    }
+
     const vaultId = String(req.params.id ?? '');
     const fileId = String(req.params.fileId ?? '');
     if (!VAULT_ID_REGEX.test(vaultId) || !FILE_ID_REGEX.test(fileId)) {
@@ -812,6 +891,12 @@ async function createApp(): Promise<express.Express> {
   });
 
   app.delete('/api/vaults/:id/files/:fileId', (req: Request, res: Response) => {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`file-delete:${ip}`, 60, 15 * 60 * 1000)) {
+      sendProblem(req, res, 429, 'rate-limited', 'Too many requests', 'Please wait before deleting more files.');
+      return;
+    }
+
     const vaultId = String(req.params.id ?? '');
     const fileId = String(req.params.fileId ?? '');
     if (!VAULT_ID_REGEX.test(vaultId) || !FILE_ID_REGEX.test(fileId)) {
@@ -831,17 +916,57 @@ async function createApp(): Promise<express.Express> {
       return;
     }
 
-    const vaultFiles = filesByVault.get(vaultId);
-    if (vaultFiles) {
-      vaultFiles.delete(fileId);
+    const rawExpectedVersion =
+      req.query.expectedVersion ?? (req.body as { expectedVersion?: unknown } | undefined)?.expectedVersion;
+    const expectedVersion =
+      typeof rawExpectedVersion === 'number'
+        ? rawExpectedVersion
+        : typeof rawExpectedVersion === 'string' && /^\d+$/.test(rawExpectedVersion)
+          ? Number(rawExpectedVersion)
+          : NaN;
+    if (!Number.isInteger(expectedVersion) || expectedVersion < 1) {
+      sendProblem(
+        req,
+        res,
+        400,
+        'invalid-request',
+        'Missing expectedVersion',
+        'Provide expectedVersion to safely delete a file with optimistic locking.'
+      );
+      return;
     }
-    blobs.delete(fileBlobKey(vaultId, fileId));
+    if (vault.manifestVersion !== expectedVersion) {
+      sendProblem(
+        req,
+        res,
+        409,
+        'version-conflict',
+        'Vault was modified elsewhere',
+        'Reload the vault to fetch the latest file list before deleting files.'
+      );
+      return;
+    }
+
+    const vaultFiles = filesByVault.get(vaultId);
+    const existed = vaultFiles?.delete(fileId) ?? false;
+    const blobExisted = blobs.delete(fileBlobKey(vaultId, fileId));
+    if (!existed && !blobExisted) {
+      sendProblem(req, res, 404, 'file-not-found', 'File not found', 'File does not exist.');
+      return;
+    }
     vault.totalBytes = recalcTotalBytes(vaultId);
+    vault.manifestVersion += 1;
 
     res.status(204).end();
   });
 
   app.delete('/api/vaults/:id', (req: Request, res: Response) => {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`vault-delete:${ip}`, 30, 15 * 60 * 1000)) {
+      sendProblem(req, res, 429, 'rate-limited', 'Too many requests', 'Please wait before deleting another vault.');
+      return;
+    }
+
     const vaultId = String(req.params.id ?? '');
     if (!VAULT_ID_REGEX.test(vaultId)) {
       sendProblem(req, res, 404, 'vault-not-found', 'Vault not found', 'Vault does not exist.');
@@ -901,6 +1026,12 @@ async function createApp(): Promise<express.Express> {
   });
 
   app.delete('/api/admin/vaults/:id', (req: Request, res: Response) => {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`admin-delete:${ip}`, 10, 15 * 60 * 1000)) {
+      sendProblem(req, res, 429, 'rate-limited', 'Too many requests', 'Please wait before trying again.');
+      return;
+    }
+
     const configuredKey = process.env.ADMIN_API_KEY?.trim();
     if (!configuredKey) {
       sendProblem(req, res, 503, 'admin-unconfigured', 'Admin endpoint disabled', 'ADMIN_API_KEY is not configured on the server.');
@@ -927,7 +1058,7 @@ async function createApp(): Promise<express.Express> {
 
   // Unknown API route returns RFC 7807 404
   app.use('/api', (req: Request, res: Response) => {
-    sendProblem(req, res, 404, 'not-found', 'Endpoint not found', `No API route matches ${req.method} ${req.originalUrl}.`);
+    sendProblem(req, res, 404, 'not-found', 'Endpoint not found', `No API route matches ${req.method} ${redactPath(req.originalUrl)}.`);
   });
 
   // Error handler for malformed JSON / oversized payloads
@@ -948,7 +1079,6 @@ async function createApp(): Promise<express.Express> {
     sendProblem(req, res, 500, 'internal-error', 'Server error', 'An unexpected error occurred.');
   });
 
-  const isProd = process.env.NODE_ENV === 'production';
   if (isProd) {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
