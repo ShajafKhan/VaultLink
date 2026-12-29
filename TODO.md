@@ -1,25 +1,41 @@
 # Backlog
 
-## Now (Active Slice)
-- [ ] **Vertical Slice 1: Scaffolding + Crypto Engine + End-to-End Vault Create & Decrypt**
-  - [ ] Initialize Vite + React + TypeScript (`strict: true`) frontend with `oklch()` tokens and FOUC-free theme script.
-  - [ ] Initialize Cloudflare Worker (`wrangler`) with D1 migration `0001_init.sql`, R2 bindings, Zod validation, RFC 7807 error helper, structured JSON logger, security headers, and `GET /health`.
-  - [ ] Implement `src/crypto/engine.ts` (`PBKDF2` + `HKDF` -> `AES-256-GCM` key + `edit_token`, fresh 12-byte IVs, `"vaultlink:ok"` canary manifest) with Vitest unit tests.
-  - [ ] Implement `POST /api/vaults`, `POST /api/vaults/:id/files/presign`, `POST /api/vaults/:id/access`, and `GET /api/vaults/:id/files/:fileId` with Turnstile verification and 50 MB / 250 MB caps.
-  - [ ] Build Home (`/`) upload flow (12-char min passphrase, TTL 7/30/90/360d, Turnstile, Created Modal with SVG QR) and Decryption Gate + File List (`/v/:vaultId`) with inline preview (`URL.revokeObjectURL()`) and `Lock Vault`.
+## Now (Active Slice: Handoff Audit Fixes, Automated Tests & Cloudflare Persistence)
+- [ ] **Handoff Security & Hygiene Fixes (From Audit)**
+  - [ ] Fix non-atomic manifest commit ordering in `server.ts:340-370` (validate `MAX_VAULT_BYTES` before mutating file statuses or deleting blobs).
+  - [ ] Redact `/api/blob/(upload|download)/<token>` paths in structured logs (`server.ts:255-286`).
+  - [ ] Fix `X-Forwarded-For` rate-limit spoofing (`server.ts:208-214`) and add rate limits to `presign`, `PUT /manifest`, `GET /files/:fileId`, `DELETE` routes, and `DELETE /api/admin/vaults/:id`.
+  - [ ] Add `Cache-Control: no-store` on all `/api/*` JSON responses, enforce `APP_URL` CORS allowlist, and add CSP + HSTS headers.
+  - [ ] Add 12-byte IV length check in `src/crypto/engine.ts:164-178`.
+  - [ ] Add `.gitignore`, clean `metadata.json`, remove duplicate root `favicon.ico`, add `public/robots.txt`, remove em dashes in `index.html` and `src/App.tsx`, and bump sub-44px touch targets to `min-h-[44px]`.
+  - [ ] Wire Cloudflare Turnstile widget into `CreateVaultPage.tsx` and `VaultPage.tsx` conditionally via `GET /api/config`.
+- [ ] **Automated Crypto & API Test Suite**
+  - [ ] Add Vitest unit tests for `src/crypto/engine.ts` (PBKDF2 600k + HKDF separation, UTF-8 hex `editTokenHashHex`, unique 12-byte IVs, `"vaultlink:ok"` canary rejection vs corrupted data, safe preview MIME allowlist).
+  - [ ] Add Vitest unit tests for `src/shared/schemas.ts` validation boundaries.
+  - [ ] Add API integration tests covering create, decrypt, `403` bad edit token, `409 Conflict` version race, `413` quota overflow rollback safety, report, and admin takedown.
+- [ ] **Cloudflare Workers + D1 + R2 Migration (`docs/ARCHITECTURE.md`)**
+  - [ ] Scaffold `worker/` with `wrangler.toml` / `wrangler.jsonc` and D1 migration `migrations/0001_init.sql` (including indexes on `expires_at`, `(vault_id, status)`, and `abuse_reports.vault_id`).
+  - [ ] Port all API endpoints and RFC 7807 error helpers from `server.ts` to Cloudflare Worker + D1 transactions + R2 blob storage (`50 MB/file`, `250 MB/vault`).
+  - [ ] Update `GET /health` to verify live D1 and R2 bindings.
+  - [ ] Implement daily Cloudflare Cron Trigger (`0 3 * * *`) to purge expired vaults, abandoned uninitialized vaults, and orphaned `'pending'` R2 blobs.
+  - [ ] Verify end-to-end against `wrangler dev --local`, then remove ephemeral `server.ts` and Express dependencies.
 
-## Next
-- [ ] **Vertical Slice 2: Vault Modification, Optimistic Locking & Abuse Controls**
-  - [ ] Implement `PUT /api/vaults/:id/manifest` (`manifest_version` optimistic locking returning `409 Conflict`), `DELETE /api/vaults/:id/files/:fileId`, and `DELETE /api/vaults/:id` with constant-time `X-Edit-Token` verification.
-  - [ ] Add UI actions for Add Files, Rename, Replace, Delete, URL-synced search/sort, and non-destructive `409 Conflict` reload banner.
-  - [ ] Implement `POST /api/vaults/:id/report`, `DELETE /api/admin/vaults/:id` (Admin Kill-Switch), and Report Vault modal.
-  - [ ] Implement daily Cloudflare Cron Trigger for expired vaults and orphaned `'pending'` R2 blobs.
-- [ ] **Vertical Slice 3: Optional Google OAuth Dashboard & Release Gates**
-  - [ ] Implement `/api/auth/google`, `/api/auth/google/callback`, `/api/auth/logout` (`HttpOnly; Secure; SameSite=Lax`), and `GET /api/dashboard/vaults`.
-  - [ ] Build `/dashboard` UI, React Error Boundary, custom `404` page, Privacy Policy, Terms of Service, and per-route SEO/OG metadata.
-  - [ ] Add Playwright E2E tests, run `npm audit`, and verify Lighthouse / WCAG AA compliance.
+## Next (Release Gates & Optional Dashboard)
+- [ ] **End-to-End Verification & Release Gates**
+  - [ ] Add Playwright E2E tests covering create, wrong passphrase, decrypt, preview (with blob URL revocation), rename, replace, delete, `409 Conflict` reload, report, and Lock Vault.
+  - [ ] Run `npm audit`, Lighthouse accessibility/performance audit (WCAG AA, zero CLS, zero FOUC), and complete `docs/DEPLOY.md` checklist.
+- [ ] **Optional Google OAuth Dashboard**
+  - [ ] Implement `/api/auth/google`, `/api/auth/google/callback`, `/api/auth/logout` (`HttpOnly; Secure; SameSite=Lax` D1 sessions), and `GET /api/dashboard/vaults`.
+  - [ ] Replace `/dashboard` placeholder UI with live vault management table (label, ID, expiry, size, delete) when OAuth is enabled.
 
 ## Later / Parking Lot
-- [ ] Client-side "Download All as ZIP" (`fflate`).
-- [ ] Create `docs/PROMPTS.md`, `docs/DEPLOY.md`, and `docs/DECISIONS.md` (ADR log).
+- [ ] Client-side "Download All as ZIP" (`fflate`) streaming decrypted files in browser memory.
 - [ ] Additional third-party OAuth providers (GitHub / Apple) for the optional dashboard.
+- [ ] Chunked streaming AES-GCM encryption if file size caps are raised above 50 MB.
+
+## Completed (Built in Google AI Studio Prototype)
+- [x] Vite 6 + React 19 + TypeScript (`strict: true`) + Tailwind v4 setup with `oklch()` dark/light tokens, `IBM Plex Sans` / `IBM Plex Mono`, and zero-FOUC theme script.
+- [x] `src/crypto/engine.ts` (`PBKDF2-SHA-256` 600k + `HKDF-SHA-256` key/`edit_token` separation, `AES-256-GCM`, `"vaultlink:ok"` canary, passphrase generator & strength meter, MIME/filename sanitization).
+- [x] `src/shared/schemas.ts` (Zod API & manifest contracts) and `src/api/client.ts` (`AbortController` timeouts, GET backoff retries, RFC 7807 `ApiError`).
+- [x] Home (`/`) upload flow, `VaultCreatedModal` with scannable SVG QR code, and `/v/:vaultId` decryption gate + decrypted workspace (Add, Preview with `URL.revokeObjectURL()`, Download, Rename, Replace, Delete, URL-synced search/sort, `409 Conflict` banner, Lock Vault, Report Modal, Delete Vault).
+- [x] Supporting pages (`/dashboard` disabled state, `/privacy`, `/terms`, branded `404`, `ErrorBoundary`, focus-trapped accessible `Modal` + `ConfirmModal`).
