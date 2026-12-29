@@ -47,12 +47,14 @@ import {
   ShieldCheckIcon,
   UploadIcon,
 } from '../components/Icons';
+import { Breadcrumb, shouldInterceptLink } from '../components/Breadcrumb';
 import { TurnstileWidget } from '../components/TurnstileWidget';
 import { VaultCreatedModal } from '../components/VaultCreatedModal';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { ProgressButton } from '../components/ui/progress-button';
+import { getRouteMeta } from '../shared/seo';
 
 interface CreateVaultPageProps {
   onNavigate: (path: string) => void;
@@ -127,12 +129,13 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
     return 'team-docs';
   }, [vaultName]);
 
-  const previewHost =
-    typeof window !== 'undefined' && window.location.hostname === 'vaultlink-app.pages.dev'
-      ? 'vaultlink-app.pages.dev'
-      : typeof window !== 'undefined'
-        ? window.location.host
-        : 'vaultlink-app.pages.dev';
+  const [previewHost, setPreviewHost] = useState('vaultlink-app.pages.dev');
+
+  useEffect(() => {
+    if (window.location.hostname !== 'vaultlink-app.pages.dev') {
+      setPreviewHost(window.location.host);
+    }
+  }, []);
 
   const trimmedSlugPreview = customSlug.trim();
   const previewUrl = trimmedSlugPreview
@@ -413,19 +416,35 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
         ? 'var(--status-warning)'
         : 'var(--status-danger)';
 
+  const { breadcrumbs } = getRouteMeta({ page: 'new' });
+
   return (
-    <div className="space-y-14 handoff-in">
-      {/* Compact Upload-First Home Hero */}
-      <section className="flex flex-col md:flex-row md:items-end justify-between gap-6">
-        <div className="space-y-2.5 max-w-[64ch]">
-          <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight">
-            Drop files. Lock them locally. Share one link.
-          </h1>
-          <p className="text-base" style={{ color: 'var(--text-secondary)' }}>
-            Everything is encrypted with AES-256-GCM inside your browser before upload. No account required and zero plaintext leaves your device.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+    <div className="space-y-10 sm:space-y-14 handoff-in">
+      <div className="space-y-4">
+        <Breadcrumb items={breadcrumbs} onNavigate={onNavigate} />
+        {/* Compact Upload-First Home Hero */}
+        <section className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+          <div className="space-y-2.5 max-w-[64ch]">
+            <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight">
+              Drop files. Lock them locally. Share one link.
+            </h1>
+            <p className="text-base" style={{ color: 'var(--text-secondary)' }}>
+              Everything is encrypted with AES-256-GCM inside your browser before upload. No account required and zero plaintext leaves your device.{' '}
+              <a
+                href="/privacy"
+                onClick={(e) => {
+                  if (!shouldInterceptLink(e)) return;
+                  e.preventDefault();
+                  onNavigate('/privacy');
+                }}
+                className="underline hover:text-[var(--text-primary)]"
+              >
+                See what the server stores
+              </a>
+              .
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
           <Badge variant="accent">
             <ShieldCheckIcon className="w-3.5 h-3.5" />
             AES-256-GCM
@@ -436,6 +455,7 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
           </Badge>
         </div>
       </section>
+      </div>
 
       <form onSubmit={handleSubmit} noValidate className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
         {/* Left Column: Upload Dropzone & Queued Files (Jakob's law) */}

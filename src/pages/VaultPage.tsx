@@ -54,8 +54,9 @@ import {
 import { type ActivePreview, PreviewModal } from '../components/PreviewModal';
 import { ReportModal } from '../components/ReportModal';
 import { TurnstileWidget } from '../components/TurnstileWidget';
+import { shouldInterceptLink } from '../components/Breadcrumb';
 import { VaultCreatedModal } from '../components/VaultCreatedModal';
-import { Button } from '../components/ui/button';
+import { Button, buttonVariants } from '../components/ui/button';
 import { HoldToDeleteButton } from '../components/ui/hold-to-delete-button';
 import { Input } from '../components/ui/input';
 import { ProgressButton } from '../components/ui/progress-button';
@@ -810,9 +811,17 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
           Requested ID: {vaultId}
         </p>
         <div className="pt-2">
-          <Button onClick={() => onNavigate('/new')}>
+          <a
+            href="/new"
+            onClick={(e) => {
+              if (!shouldInterceptLink(e)) return;
+              e.preventDefault();
+              onNavigate('/new');
+            }}
+            className={buttonVariants()}
+          >
             Create a New Vault
-          </Button>
+          </a>
         </div>
       </div>
     );

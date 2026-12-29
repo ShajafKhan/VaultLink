@@ -1144,9 +1144,16 @@ export async function createApp(options?: {
   if (options?.mountStaticOrVite !== false) {
     if (isProd) {
       const distDir = path.resolve(process.cwd(), 'dist');
-      app.use(express.static(distDir));
+      app.use(express.static(distDir, { extensions: ['html'] }));
+      app.get('/v/*', (_req: Request, res: Response) => {
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        const vaultShell = path.join(distDir, 'vault.html');
+        res.status(200).sendFile(fs.existsSync(vaultShell) ? vaultShell : path.join(distDir, 'index.html'));
+      });
       app.get('*', (_req: Request, res: Response) => {
-        res.sendFile(path.join(distDir, 'index.html'));
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        const notFoundPage = path.join(distDir, '404.html');
+        res.status(404).sendFile(fs.existsSync(notFoundPage) ? notFoundPage : path.join(distDir, 'index.html'));
       });
     } else {
       const { createServer: createViteServer } = await import('vite');

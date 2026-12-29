@@ -5,3 +5,70 @@
   X-Frame-Options: SAMEORIGIN
   Permissions-Policy: camera=(), microphone=(), geolocation=()
   Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'self' blob:; frame-ancestors 'self'; frame-src 'self' blob: https://challenges.cloudflare.com; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; connect-src 'self' https://vaultlink-api.ucbuyer33.workers.dev https://challenges.cloudflare.com
+
+/
+  X-Robots-Tag: index, follow
+
+/new
+  X-Robots-Tag: index, follow
+
+/new/
+  X-Robots-Tag: index, follow
+
+/privacy
+  X-Robots-Tag: index, follow
+
+/privacy/
+  X-Robots-Tag: index, follow
+
+/terms
+  X-Robots-Tag: index, follow
+
+/terms/
+  X-Robots-Tag: index, follow
+
+/dashboard
+  X-Robots-Tag: noindex, follow
+
+/dashboard/*
+  X-Robots-Tag: noindex, follow
+
+/v/*
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: no-cache
+
+/vault
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: no-cache
+
+/vault.html
+  X-Robots-Tag: noindex, nofollow
+
+/404.html
+  X-Robots-Tag: noindex, nofollow
+
+/api/*
+  X-Robots-Tag: noindex, nofollow
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/og-image.png
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/favicon.ico
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/favicon.svg
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/apple-touch-icon.png
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/llms.txt
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=3600
+
+/llms-full.txt
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=3600

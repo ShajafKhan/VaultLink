@@ -1,4 +1,13 @@
+User-agent: Googlebot
+Allow: /
+Disallow: /v/
+Disallow: /vault
+Disallow: /api/
+
 User-agent: *
 Allow: /
 Disallow: /v/
+Disallow: /vault
 Disallow: /api/
+
+Sitemap: https://vaultlink-app.pages.dev/sitemap.xml

@@ -2,7 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
-export default defineConfig({
+export default defineConfig(({ isSsrBuild }) => ({
   plugins: [react(), tailwindcss()],
   server: {
     host: '0.0.0.0',
@@ -10,7 +10,17 @@ export default defineConfig({
     allowedHosts: true,
   },
   build: {
-    outDir: 'dist',
+    outDir: isSsrBuild ? 'dist-ssr' : 'dist',
     sourcemap: false,
+    rollupOptions: isSsrBuild
+      ? undefined
+      : {
+          output: {
+            manualChunks: {
+              'react-vendor': ['react', 'react-dom'],
+              zod: ['zod'],
+            },
+          },
+        },
   },
-});
+}));

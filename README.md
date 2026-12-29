@@ -4,9 +4,9 @@ VaultLink is a zero-knowledge, passphrase-encrypted cloud folder web application
 
 ## What Is Included
 
-- **Create Vault (`/`)**: Drag-and-drop or browse files (up to 50 MB per file, 250 MB per vault), set an optional encrypted folder label, enter or generate a passphrase (12-character minimum with strength indicator), choose an expiration window (7, 30, 90, or 360 days), and receive a shareable `/v/:vaultId` link with a scannable SVG QR code.
+- **Home (`/`) & Create Vault (`/new`)**: Editorial landing page with vault lookup, security specifications, FAQ, and creator attribution, plus drag-and-drop file upload (up to 50 MB per file, 250 MB per vault), optional encrypted folder label and custom URL slug, passphrase generator (8-character minimum with strength indicator), expiration selector (24 hours, 7, 30, 90, or 360 days), and shareable `/v/:vaultId` link with a scannable SVG QR code.
 - **Open & Manage Vault (`/v/:vaultId`)**: Decrypt the manifest and files strictly in browser memory, preview images (`png`, `jpg`, `webp`, `gif`), PDFs, text/markdown, audio, and video inline, download single files, add/rename/replace/delete files, search and sort (synced to URL query parameters), handle concurrent edit conflicts (`409 Conflict`), report abuse, permanently delete a vault, and lock immediately (`Lock Vault`).
-- **Additional Routes**: `/dashboard` (optional account dashboard placeholder when Google OAuth is not configured), `/privacy`, `/terms`, and a custom `404` page.
+- **Additional Routes**: `/dashboard` (optional account dashboard placeholder when Google OAuth is not configured, marked `noindex, follow`), `/privacy`, `/terms`, and a genuine HTTP `404` page (`404.html`).
 
 ## Security & Encryption Model
 

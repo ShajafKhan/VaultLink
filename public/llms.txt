@@ -1,0 +1,24 @@
+# VaultLink
+
+> VaultLink is a zero-knowledge, passphrase-encrypted cloud folder web application. Files, filenames, MIME types, and folder labels are encrypted inside the browser with AES-256-GCM before upload, so the server only stores opaque ciphertext blobs and minimal metadata.
+
+## Public Pages
+
+- [Home](https://vaultlink-app.pages.dev/): Product overview, security specifications, vault lookup, FAQ, and creator info.
+- [New Vault](https://vaultlink-app.pages.dev/new): Upload files, choose a passphrase and expiration window (24 hours to 360 days), and encrypt locally.
+- [Privacy Policy](https://vaultlink-app.pages.dev/privacy): What the server stores, what never leaves the browser, and expiration rules.
+- [Terms of Service](https://vaultlink-app.pages.dev/terms): Acceptable use, no passphrase recovery, storage limits, and abuse reporting.
+
+## Security Model
+
+- Client-side encryption only via the native Web Crypto API (`crypto.subtle`).
+- Key derivation: `PBKDF2` (`SHA-256`, `600,000` iterations, 16-byte random salt) followed by `HKDF-SHA-256` domain separation for the `AES-256-GCM` encryption key and a separate 256-bit `edit_token`.
+- Fresh cryptographically random 12-byte IV per file and manifest encryption operation.
+- Zero passphrase storage: passphrases and derived keys remain in volatile memory only and cannot be recovered if lost.
+- Limits: 50 MB per file, 250 MB per vault, expiration windows of 24 hours, 7, 30, 90, or 360 days.
+- Private vault links (`/v/:vaultId`) are intentionally disallowed from crawling and indexing.
+
+## Full Documentation
+
+- [Full Technical Reference](https://vaultlink-app.pages.dev/llms-full.txt): Complete architecture, cryptography details, API overview, FAQ, and operational constraints.
+- [Source Repository](https://github.com/ShajafKhan/VaultLink): Public GitHub repository maintained by Shajaf Khan.

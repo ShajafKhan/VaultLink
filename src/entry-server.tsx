@@ -1,0 +1,76 @@
+import { renderToString } from 'react-dom/server';
+import { AppShell } from './App';
+import { CreateVaultPage } from './pages/CreateVaultPage';
+import { DashboardPage } from './pages/DashboardPage';
+import { HomePage } from './pages/HomePage';
+import { PrivacyPage, TermsPage } from './pages/LegalPages';
+import { NotFoundPage } from './pages/NotFoundPage';
+import {
+  buildStructuredData,
+  getRouteMeta,
+  matchRoute,
+  OG_IMAGE_ALT,
+  OG_IMAGE_URL,
+  SITE_URL,
+} from './shared/seo';
+
+export interface PrerenderResult {
+  html: string;
+  title: string;
+  description: string;
+  robots: string;
+  canonicalUrl: string | null;
+  ogUrl: string;
+  ogImage: string;
+  ogImageAlt: string;
+  jsonLd: string | null;
+}
+
+const noop = () => undefined;
+
+export function renderRoute(pathname: string): PrerenderResult {
+  const route = matchRoute(pathname);
+  const meta = getRouteMeta(route);
+  const ld = buildStructuredData(route);
+  const graph = Array.isArray(ld['@graph']) ? ld['@graph'] : [];
+
+  let pageNode;
+  switch (route.page) {
+    case 'home':
+      pageNode = <HomePage onNavigate={noop} />;
+      break;
+    case 'new':
+      pageNode = <CreateVaultPage onNavigate={noop} />;
+      break;
+    case 'dashboard':
+      pageNode = <DashboardPage onNavigate={noop} />;
+      break;
+    case 'privacy':
+      pageNode = <PrivacyPage onNavigate={noop} />;
+      break;
+    case 'terms':
+      pageNode = <TermsPage onNavigate={noop} />;
+      break;
+    default:
+      pageNode = <NotFoundPage onNavigate={noop} />;
+      break;
+  }
+
+  const html = renderToString(
+    <AppShell route={route} theme="dark" onNavigate={noop} onToggleTheme={noop}>
+      {pageNode}
+    </AppShell>
+  );
+
+  return {
+    html,
+    title: meta.title,
+    description: meta.description,
+    robots: meta.robots,
+    canonicalUrl: meta.canonicalPath ? `${SITE_URL}${meta.canonicalPath}` : null,
+    ogUrl: `${SITE_URL}${meta.ogPath}`,
+    ogImage: OG_IMAGE_URL,
+    ogImageAlt: OG_IMAGE_ALT,
+    jsonLd: graph.length > 0 ? JSON.stringify(ld) : null,
+  };
+}

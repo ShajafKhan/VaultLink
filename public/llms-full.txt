@@ -1,0 +1,97 @@
+# VaultLink: Full Technical & Security Reference
+
+> VaultLink is a zero-knowledge, passphrase-encrypted cloud folder web application built with React, TypeScript, and Cloudflare (Pages, Workers, D1, and R2). Every file, original filename, MIME type, and folder label is encrypted inside the browser using the native Web Crypto API before upload.
+
+Canonical URL: https://vaultlink-app.pages.dev/
+Source Code: https://github.com/ShajafKhan/VaultLink
+Maintainer: Shajaf Khan (https://github.com/ShajafKhan)
+
+## Public Routes
+
+- `/` — Landing page with product overview, vault ID/link lookup, security specifications ledger, frequently asked questions, and creator attribution. (Indexable)
+- `/new` — Vault creation flow: drag-and-drop or browse files, optional encrypted folder label, optional custom URL slug, passphrase input and generator, expiration selector, optional Cloudflare Turnstile check, client-side encryption, and shareable link + QR code modal. (Indexable)
+- `/privacy` — Privacy policy describing what opaque metadata the server stores, what plaintext data never leaves the browser, and expiration/deletion behavior. (Indexable)
+- `/terms` — Terms of service covering acceptable use, permanent data loss when passphrases are lost, storage caps, and abuse reporting. (Indexable)
+- `/dashboard` — Optional account dashboard placeholder (Google OAuth sign-in is currently disabled). (Noindex, follow)
+- `/v/:vaultId` — Private encrypted vault decryption gate and workspace. Intentionally disallowed in `robots.txt` and tagged `noindex, nofollow`.
+
+## Cryptographic Protocol
+
+1. **Salt generation:** Each vault receives a fresh cryptographically random 16-byte salt (base64-encoded).
+2. **Passphrase stretching:** `PBKDF2` with `SHA-256` and `600,000` iterations derives master key material in the browser.
+3. **Domain separation:** `HKDF-SHA-256` expands the master key material into two independent values:
+   - `AES-256-GCM` encryption key (`info = "vaultlink-enc-v1"`, `extractable: false`, kept in volatile memory only).
+   - 256-bit `edit_token` (`info = "vaultlink-edit-v1"`, hex-encoded for mutating API authorization via `X-Edit-Token`).
+4. **Authenticated encryption:** Every file blob and the JSON folder manifest (`manifest.enc`) is encrypted with `AES-256-GCM` using a fresh random 12-byte IV per encryption operation.
+5. **Passphrase verification canary:** The encrypted manifest includes `"canary": "vaultlink:ok"` so incorrect passphrases are distinguished from corrupted ciphertext.
+6. **Server-side edit verification:** Only `SHA-256(edit_token)` (UTF-8 hash of the lowercase 64-character hex string) is stored in D1 and verified with constant-time comparison on mutating routes.
+7. **Zero recovery:** VaultLink does not store passphrases, raw encryption keys, or plaintext filenames. Password recovery and password changes are intentionally not supported; a lost passphrase means permanent data loss.
+
+## Storage Limits & Lifecycle
+
+- **Per-file limit:** 50 MB plaintext (plus 16-byte AES-GCM authentication tag overhead).
+- **Per-vault limit:** 250 MB total encrypted capacity.
+- **Passphrase minimum:** 8 characters (strong passphrase generator provided in `/new`).
+- **Custom URL slugs (optional):** 6 to 48 lowercase alphanumeric characters or single hyphens, excluding reserved routes.
+- **Expiration windows:** 24 hours (`1` day), `7` days, `30` days (default), `90` days, or `360` days.
+- **Cleanup:** A scheduled Cloudflare Worker cron job (`0 3 * * *` UTC) purges expired vaults, abandoned uninitialized vaults, orphaned pending files, and expired transfer tokens from D1 and R2.
+- **Optimistic locking:** Manifest updates include `expectedVersion` and commit atomically when encrypted manifest bytes finish uploading. Stale or racing writes return HTTP `409 Conflict`.
+
+## What the Server Stores vs. Never Sees
+
+**Server stores:**
+- Random or custom vault ID and random UUID v4 file IDs
+- 16-byte random salt and 12-byte IVs
+- Opaque encrypted manifest and file blobs in Cloudflare R2
+- `SHA-256` hash of the derived `edit_token`
+- Encrypted byte sizes, `manifest_version`, creation timestamp, and expiration timestamp
+- Abuse reports submitted via `POST /api/vaults/:id/report`
+
+**Never leaves the browser:**
+- Plaintext file contents
+- Original filenames
+- MIME types
+- Encrypted folder labels
+- User passphrases or derived `AES-256-GCM` encryption keys
+
+## Infrastructure Architecture
+
+- **Frontend:** TypeScript (`strict: true`), React 19, Vite 6, Tailwind CSS v4 with semantic `oklch()` tokens, deployed as static prerendered HTML + SPA assets on Cloudflare Pages (`https://vaultlink-app.pages.dev`).
+- **API:** Cloudflare Workers (`https://vaultlink-api.ucbuyer33.workers.dev`) with Zod request validation, RFC 7807 Problem Details errors, restrictive CORS, rate limiting, and `GET /health` liveness check.
+- **Database & Object Storage:** Cloudflare D1 (SQLite with parameterized queries and versioned migrations) and Cloudflare R2 (short-lived single-use opaque upload/download tokens).
+- **Security Headers:** HSTS (`max-age=31536000; includeSubDomains`), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, restrictive `Permissions-Policy`, and Content Security Policy (CSP).
+- **Memory & Preview Hygiene:** Inline previews for images, PDFs, text/markdown, audio, and video enforce allowlisted MIME types. Object URLs are revoked via `URL.revokeObjectURL()` when previews close, downloads complete, a vault is locked, or the component unmounts.
+
+## API Surface (Summary)
+
+- `GET /health` — Readiness and liveness check for D1 and R2
+- `GET /api/config` — Public feature and storage limit configuration
+- `POST /api/vaults` — Create vault record and issue manifest upload URL
+- `POST /api/vaults/:id/access` — Retrieve salt, IV, version, and manifest download URL
+- `POST /api/vaults/:id/files/presign` — Reserve file upload slot (requires `X-Edit-Token`)
+- `PUT /api/vaults/:id/manifest` — Prepare atomic manifest commit (requires `X-Edit-Token` and `expectedVersion`)
+- `GET /api/vaults/:id/files/:fileId` — Issue short-lived encrypted blob download URL
+- `DELETE /api/vaults/:id/files/:fileId` — Delete single encrypted file (requires `X-Edit-Token`)
+- `DELETE /api/vaults/:id` — Permanently delete vault and all blobs (requires `X-Edit-Token`)
+- `POST /api/vaults/:id/report` — Submit a rate-limited abuse report
+- `DELETE /api/admin/vaults/:id` — Admin takedown endpoint protected by server-side `ADMIN_API_KEY` secret
+
+## Frequently Asked Questions
+
+### Can VaultLink recover a lost passphrase?
+No. Passphrases never leave your browser and are never stored on any server. If a passphrase is lost, the encrypted vault cannot be decrypted or recovered.
+
+### What can the server see inside my vault?
+The server only sees opaque encrypted blobs, the vault ID, a 16-byte random salt, 12-byte initialization vectors, the SHA-256 hash of a derived edit token, byte sizes, and the expiration timestamp. Plaintext files, filenames, MIME types, and folder labels stay encrypted client-side.
+
+### Do I need an account to create or open a vault?
+No. VaultLink works without sign-in. Share one vault link and one passphrase to decrypt and manage files from any modern browser.
+
+### How long do encrypted vaults stay online?
+Vaults automatically expire and are queued for permanent deletion after 24 hours, 7, 30, 90, or 360 days depending on the window chosen during creation. Vault holders can also delete individual files or remove an entire vault immediately.
+
+### What are the file and vault size limits?
+Each file can be up to 50 MB plaintext, and each vault supports up to 250 MB total encrypted capacity (including the 16-byte AES-GCM authentication tag per file).
+
+### Does VaultLink scan or index private vault URLs?
+No. Private vault paths under `/v/` are disallowed in `robots.txt` and tagged `X-Robots-Tag: noindex, nofollow`. VaultLink also sends `Referrer-Policy: no-referrer` so vault URLs are not leaked in referrer headers.

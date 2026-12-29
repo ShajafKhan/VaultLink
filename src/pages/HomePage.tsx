@@ -1,8 +1,10 @@
 import { type FormEvent, useState } from 'react';
+import { shouldInterceptLink } from '../components/Breadcrumb';
 import { ArrowRightIcon, FolderLockIcon, LinkIcon } from '../components/Icons';
-import { Button } from '../components/ui/button';
+import { Button, buttonVariants } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { VAULT_ID_REGEX } from '../shared/schemas';
+import { AUTHOR_PROFILE, FAQ_ITEMS } from '../shared/seo';
 
 interface HomePageProps {
   onNavigate: (path: string) => void;
@@ -100,11 +102,19 @@ export function HomePage({ onNavigate }: HomePageProps) {
             VaultLink encrypts files, filenames, and file types locally with AES-256-GCM. Share one link and one passphrase to open them from any modern browser without an account.
           </p>
           <div className="flex flex-wrap items-center gap-3 pt-1">
-            <Button size="lg" onClick={() => onNavigate('/new')}>
+            <a
+              href="/new"
+              onClick={(e) => {
+                if (!shouldInterceptLink(e)) return;
+                e.preventDefault();
+                onNavigate('/new');
+              }}
+              className={buttonVariants({ size: 'lg' })}
+            >
               <FolderLockIcon className="w-4 h-4" />
               <span>Create Encrypted Vault</span>
               <ArrowRightIcon className="w-4 h-4" />
-            </Button>
+            </a>
             <Button
               size="lg"
               variant="outline"
@@ -160,8 +170,12 @@ export function HomePage({ onNavigate }: HomePageProps) {
       </section>
 
       {/* Architecture / Security Specifications Ledger */}
-      <section className="space-y-4">
-        <h2 className="text-sm font-semibold tracking-wide uppercase" style={{ color: 'var(--text-secondary)' }}>
+      <section aria-labelledby="specs-heading" className="space-y-4">
+        <h2
+          id="specs-heading"
+          className="text-sm font-semibold tracking-wide uppercase"
+          style={{ color: 'var(--text-secondary)' }}
+        >
           Security specifications
         </h2>
         <dl
@@ -185,9 +199,119 @@ export function HomePage({ onNavigate }: HomePageProps) {
         </dl>
       </section>
 
+      {/* Frequently Asked Questions */}
+      <section aria-labelledby="faq-heading" className="space-y-4 max-w-[72ch]">
+        <h2
+          id="faq-heading"
+          className="text-sm font-semibold tracking-wide uppercase"
+          style={{ color: 'var(--text-secondary)' }}
+        >
+          Frequently asked questions
+        </h2>
+        <div
+          className="divide-y border-t border-b"
+          style={{ borderColor: 'var(--border-hairline)' }}
+        >
+          {FAQ_ITEMS.map((item) => (
+            <details
+              key={item.question}
+              name="vaultlink-faq"
+              className="faq-item group"
+              style={{ borderColor: 'var(--border-hairline)' }}
+            >
+              <summary className="faq-summary flex items-center justify-between gap-4 py-4 min-h-[48px] text-sm font-medium cursor-pointer">
+                <span>{item.question}</span>
+              </summary>
+              <p
+                className="pb-4 text-sm leading-relaxed max-w-[64ch]"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {item.answer}
+              </p>
+            </details>
+          ))}
+        </div>
+        <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+          Read full data handling details in the{' '}
+          <a
+            href="/privacy"
+            onClick={(e) => {
+              if (!shouldInterceptLink(e)) return;
+              e.preventDefault();
+              onNavigate('/privacy');
+            }}
+            className="underline hover:text-[var(--text-primary)]"
+          >
+            Privacy Policy
+          </a>{' '}
+          and{' '}
+          <a
+            href="/terms"
+            onClick={(e) => {
+              if (!shouldInterceptLink(e)) return;
+              e.preventDefault();
+              onNavigate('/terms');
+            }}
+            className="underline hover:text-[var(--text-primary)]"
+          >
+            Terms of Service
+          </a>
+          .
+        </p>
+      </section>
+
+      {/* Author Bio / Project Provenance */}
+      <section
+        aria-labelledby="author-heading"
+        className="pt-8 border-t grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
+        style={{ borderColor: 'var(--border-hairline)' }}
+      >
+        <div className="lg:col-span-4 space-y-1">
+          <h2
+            id="author-heading"
+            className="text-sm font-semibold tracking-wide uppercase"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            About the creator
+          </h2>
+          <p className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
+            {AUTHOR_PROFILE.name}
+          </p>
+          <p className="text-xs font-mono-tabular" style={{ color: 'var(--text-muted)' }}>
+            @{AUTHOR_PROFILE.handle}
+          </p>
+        </div>
+        <div className="lg:col-span-8 space-y-3 max-w-[62ch]">
+          <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+            VaultLink is built and maintained by {AUTHOR_PROFILE.name} as a public, zero-knowledge file sharing utility using the native Web Crypto API on Cloudflare Pages, Workers, D1, and R2. The source code is open for inspection on GitHub so you can verify how keys are derived and encrypted inside your browser.
+          </p>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+            <a
+              href={AUTHOR_PROFILE.githubUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline inline-flex items-center min-h-[44px] -my-2.5 hover:text-[var(--text-primary)]"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              GitHub profile
+            </a>
+            <a
+              href={AUTHOR_PROFILE.repoUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline inline-flex items-center min-h-[44px] -my-2.5 hover:text-[var(--text-primary)]"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              VaultLink source repository
+            </a>
+          </div>
+        </div>
+      </section>
+
       {/* Bottom Upload Action */}
       <section
-        className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2"
+        className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-8 border-t"
+        style={{ borderColor: 'var(--border-hairline)' }}
       >
         <div className="space-y-1">
           <p className="text-sm font-semibold">Ready to send files?</p>
@@ -195,10 +319,18 @@ export function HomePage({ onNavigate }: HomePageProps) {
             Encryption runs strictly in your browser. Nothing is uploaded until you submit.
           </p>
         </div>
-        <Button onClick={() => onNavigate('/new')}>
+        <a
+          href="/new"
+          onClick={(e) => {
+            if (!shouldInterceptLink(e)) return;
+            e.preventDefault();
+            onNavigate('/new');
+          }}
+          className={buttonVariants()}
+        >
           <span>Go to Upload (/new)</span>
           <ArrowRightIcon className="w-4 h-4" />
-        </Button>
+        </a>
       </section>
     </div>
   );

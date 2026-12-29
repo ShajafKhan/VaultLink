@@ -59,6 +59,7 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     font-family: var(--font-sans);
+    font-size-adjust: from-font;
     font-kerning: normal;
     line-height: 1.55;
     -webkit-font-smoothing: antialiased;
@@ -261,6 +262,34 @@
   border-radius: 1px;
   animation: scaleXIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
   transform-origin: center;
+}
+
+/* Native details/summary disclosure cue */
+.faq-summary {
+  list-style: none;
+}
+
+.faq-summary::-webkit-details-marker {
+  display: none;
+}
+
+.faq-summary::after {
+  content: "+";
+  font-family: var(--font-mono);
+  font-size: 1rem;
+  line-height: 1;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  transition: transform 160ms ease-out, color 160ms ease-out;
+}
+
+.faq-item[open] .faq-summary::after {
+  content: "\2212";
+  color: var(--accent-primary);
+}
+
+.faq-summary:hover::after {
+  color: var(--text-primary);
 }
 
 @keyframes fadeIn {

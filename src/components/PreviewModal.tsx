@@ -68,7 +68,8 @@ export function PreviewModal({
             >
               <img
                 src={preview.objectUrl}
-                alt={preview.entry.name}
+                alt={`Decrypted preview of ${preview.entry.name}`}
+                decoding="async"
                 referrerPolicy="no-referrer"
                 className="max-w-full max-h-full object-contain"
               />

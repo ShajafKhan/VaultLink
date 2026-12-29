@@ -8,7 +8,9 @@
       name="description"
       content="Create passphrase-encrypted cloud folders directly in your browser. Files, filenames, and metadata are encrypted with AES-256-GCM before upload."
     />
+    <meta name="robots" content="index, follow" />
     <link rel="canonical" href="https://vaultlink-app.pages.dev/" />
+    <meta property="og:site_name" content="VaultLink" />
     <meta property="og:title" content="VaultLink | Zero-Knowledge Encrypted Folders" />
     <meta
       property="og:description"
@@ -16,11 +18,24 @@
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://vaultlink-app.pages.dev/" />
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:image" content="https://vaultlink-app.pages.dev/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="VaultLink: private cloud folders locked in your browser with AES-256-GCM encryption"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="VaultLink | Zero-Knowledge Encrypted Folders" />
     <meta
       name="twitter:description"
       content="Create passphrase-encrypted cloud folders directly in your browser. Files, filenames, and metadata are encrypted with AES-256-GCM before upload."
+    />
+    <meta name="twitter:image" content="https://vaultlink-app.pages.dev/og-image.png" />
+    <meta
+      name="twitter:image:alt"
+      content="VaultLink: private cloud folders locked in your browser with AES-256-GCM encryption"
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -28,15 +43,11 @@
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <link
-      rel="icon"
-      type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234ab892' stroke-width='2' stroke-linecap='square'%3E%3Crect x='4' y='11' width='16' height='10' rx='1'/%3E%3Cpath d='M8 11V7a4 4 0 0 1 8 0v4'/%3E%3C/svg%3E"
-    />
-    <link
-      rel="apple-touch-icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23161b22' stroke='%234ab892' stroke-width='2' stroke-linecap='square'%3E%3Crect x='4' y='11' width='16' height='10' rx='1'/%3E%3Cpath d='M8 11V7a4 4 0 0 1 8 0v4'/%3E%3C/svg%3E"
-    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#0d1118" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f9f7f2" media="(prefers-color-scheme: light)" />
     <script>
       (function () {
         try {
@@ -55,9 +66,10 @@
         }
       })();
     </script>
+    <!--ssr-head-->
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><!--ssr-outlet--></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

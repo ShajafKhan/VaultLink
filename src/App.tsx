@@ -1,37 +1,71 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, type ReactNode, Suspense, useCallback, useEffect, useState } from 'react';
+import { shouldInterceptLink } from './components/Breadcrumb';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FolderLockIcon, MoonIcon, SunIcon } from './components/Icons';
 import { ElasticScrollWrapper } from './components/ui/elastic-scroll-wrapper';
 import { Skeleton } from './components/ui/skeleton';
 import { HomePage } from './pages/HomePage';
+import {
+  type AppRoute,
+  buildStructuredData,
+  getRouteMeta,
+  matchRoute,
+  normalizePathname,
+  OG_IMAGE_ALT,
+  OG_IMAGE_URL,
+  SITE_URL,
+} from './shared/seo';
 
-const CreateVaultPage = lazy(() =>
-  import('./pages/CreateVaultPage').then((m) => ({ default: m.CreateVaultPage }))
-);
-const DashboardPage = lazy(() =>
-  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
-);
-const PrivacyPage = lazy(() =>
-  import('./pages/LegalPages').then((m) => ({ default: m.PrivacyPage }))
-);
-const TermsPage = lazy(() =>
-  import('./pages/LegalPages').then((m) => ({ default: m.TermsPage }))
-);
-const NotFoundPage = lazy(() =>
-  import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage }))
-);
-const VaultPage = lazy(() =>
-  import('./pages/VaultPage').then((m) => ({ default: m.VaultPage }))
-);
+const loadCreateVaultPage = () =>
+  import('./pages/CreateVaultPage').then((m) => ({ default: m.CreateVaultPage }));
+const loadDashboardPage = () =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }));
+const loadPrivacyPage = () =>
+  import('./pages/LegalPages').then((m) => ({ default: m.PrivacyPage }));
+const loadTermsPage = () =>
+  import('./pages/LegalPages').then((m) => ({ default: m.TermsPage }));
+const loadNotFoundPage = () =>
+  import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage }));
+const loadVaultPage = () =>
+  import('./pages/VaultPage').then((m) => ({ default: m.VaultPage }));
 
-type Theme = 'dark' | 'light';
+const CreateVaultPage = lazy(loadCreateVaultPage);
+const DashboardPage = lazy(loadDashboardPage);
+const PrivacyPage = lazy(loadPrivacyPage);
+const TermsPage = lazy(loadTermsPage);
+const NotFoundPage = lazy(loadNotFoundPage);
+const VaultPage = lazy(loadVaultPage);
+
+export function preloadRouteChunk(pathname: string): Promise<unknown> {
+  const route = matchRoute(pathname);
+  switch (route.page) {
+    case 'new':
+      return loadCreateVaultPage();
+    case 'dashboard':
+      return loadDashboardPage();
+    case 'privacy':
+      return loadPrivacyPage();
+    case 'terms':
+      return loadTermsPage();
+    case 'notfound':
+      return loadNotFoundPage();
+    case 'vault':
+      return loadVaultPage();
+    case 'home':
+      return Promise.resolve();
+  }
+}
+
+export type Theme = 'dark' | 'light';
 
 function readInitialTheme(): Theme {
+  if (typeof document === 'undefined') return 'dark';
   const attr = document.documentElement.getAttribute('data-theme');
   return attr === 'light' ? 'light' : 'dark';
 }
 
 function applyTheme(theme: Theme) {
+  if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.setAttribute('data-theme', theme);
   if (theme === 'dark') {
@@ -46,144 +80,87 @@ function applyTheme(theme: Theme) {
   }
 }
 
-function matchRoute(pathname: string):
-  | { page: 'home' }
-  | { page: 'new' }
-  | { page: 'vault'; vaultId: string }
-  | { page: 'dashboard' }
-  | { page: 'privacy' }
-  | { page: 'terms' }
-  | { page: 'notfound' } {
-  const normalized = pathname.replace(/\/+$/, '') || '/';
-  const lower = normalized.toLowerCase();
-  if (lower === '/') return { page: 'home' };
-  if (lower === '/new') return { page: 'new' };
-  if (lower === '/dashboard') return { page: 'dashboard' };
-  if (lower === '/privacy') return { page: 'privacy' };
-  if (lower === '/terms') return { page: 'terms' };
-  const vaultMatch = normalized.match(/^\/v\/([^/]+)$/);
-  if (vaultMatch) {
-    try {
-      return { page: 'vault', vaultId: decodeURIComponent(vaultMatch[1]) };
-    } catch {
-      return { page: 'notfound' };
-    }
+function setOrCreateMetaTag(attr: 'name' | 'property', key: string, content: string) {
+  let el = document.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
+  if (!el) {
+    el = document.createElement('meta');
+    el.setAttribute(attr, key);
+    document.head.appendChild(el);
   }
-  return { page: 'notfound' };
+  el.setAttribute('content', content);
 }
 
-function setMetaTag(selector: string, attribute: string, value: string) {
-  const el = document.querySelector<HTMLElement>(selector);
-  if (el) {
-    el.setAttribute(attribute, value);
+function syncCanonicalTag(canonicalUrl: string | null) {
+  const existing = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+  if (!canonicalUrl) {
+    existing?.remove();
+    return;
+  }
+  if (existing) {
+    existing.setAttribute('href', canonicalUrl);
+  } else {
+    const link = document.createElement('link');
+    link.setAttribute('rel', 'canonical');
+    link.setAttribute('href', canonicalUrl);
+    document.head.appendChild(link);
   }
 }
 
-function updateHeadMeta(route: ReturnType<typeof matchRoute>) {
-  const meta: Record<typeof route.page, { title: string; description: string; path: string }> = {
-    home: {
-      title: 'VaultLink | Zero-Knowledge Encrypted Folders',
-      description:
-        'Create passphrase-encrypted cloud folders directly in your browser. Files, filenames, and metadata are encrypted with AES-256-GCM before upload.',
-      path: '/',
-    },
-    new: {
-      title: 'New Vault | VaultLink',
-      description:
-        'Upload and encrypt files locally with AES-256-GCM before sending them to a shareable VaultLink folder.',
-      path: '/new',
-    },
-    vault: {
-      title: 'Vault | VaultLink',
-      description: 'Decrypt and manage an end-to-end encrypted VaultLink folder locally in your browser.',
-      path: route.page === 'vault' ? `/v/${encodeURIComponent(route.vaultId)}` : '/',
-    },
-    dashboard: {
-      title: 'Dashboard | VaultLink',
-      description: 'Manage your VaultLink encrypted folder session and account status.',
-      path: '/dashboard',
-    },
-    privacy: {
-      title: 'Privacy Policy | VaultLink',
-      description: 'How VaultLink handles zero-knowledge client-side encryption, metadata, and expiration.',
-      path: '/privacy',
-    },
-    terms: {
-      title: 'Terms of Service | VaultLink',
-      description: 'Terms of service, storage limits, and abuse reporting policy for VaultLink.',
-      path: '/terms',
-    },
-    notfound: {
-      title: 'Not Found | VaultLink',
-      description: 'The requested page or encrypted vault could not be found.',
-      path: '/',
-    },
-  };
-  const entry = meta[route.page];
-  const canonicalUrl = `https://vaultlink-app.pages.dev${entry.path}`;
-  document.title = entry.title;
-  setMetaTag('meta[name="description"]', 'content', entry.description);
-  setMetaTag('meta[property="og:title"]', 'content', entry.title);
-  setMetaTag('meta[property="og:description"]', 'content', entry.description);
-  setMetaTag('meta[property="og:url"]', 'content', canonicalUrl);
-  setMetaTag('meta[name="twitter:title"]', 'content', entry.title);
-  setMetaTag('meta[name="twitter:description"]', 'content', entry.description);
-  setMetaTag('link[rel="canonical"]', 'href', canonicalUrl);
+function syncStructuredData(route: AppRoute) {
+  const id = 'vaultlink-ld-json';
+  const data = buildStructuredData(route);
+  const graph = Array.isArray(data['@graph']) ? data['@graph'] : [];
+  let script = document.getElementById(id) as HTMLScriptElement | null;
+  if (graph.length === 0) {
+    script?.remove();
+    return;
+  }
+  if (!script) {
+    script = document.createElement('script');
+    script.id = id;
+    script.type = 'application/ld+json';
+    document.head.appendChild(script);
+  }
+  script.textContent = JSON.stringify(data);
 }
 
-function normalizePath(raw: string): string {
-  const trimmed = raw.replace(/\/+$/, '') || '/';
-  if (trimmed.toLowerCase() === '/new') {
-    return '/new';
-  }
-  return raw;
+function updateHeadMeta(route: AppRoute) {
+  if (typeof document === 'undefined') return;
+  const meta = getRouteMeta(route);
+  const canonicalUrl = meta.canonicalPath ? `${SITE_URL}${meta.canonicalPath}` : null;
+  const ogUrl = `${SITE_URL}${meta.ogPath}`;
+
+  document.title = meta.title;
+  setOrCreateMetaTag('name', 'description', meta.description);
+  setOrCreateMetaTag('name', 'robots', meta.robots);
+  setOrCreateMetaTag('property', 'og:title', meta.title);
+  setOrCreateMetaTag('property', 'og:description', meta.description);
+  setOrCreateMetaTag('property', 'og:url', ogUrl);
+  setOrCreateMetaTag('property', 'og:image', OG_IMAGE_URL);
+  setOrCreateMetaTag('property', 'og:image:alt', OG_IMAGE_ALT);
+  setOrCreateMetaTag('name', 'twitter:title', meta.title);
+  setOrCreateMetaTag('name', 'twitter:description', meta.description);
+  setOrCreateMetaTag('name', 'twitter:image', OG_IMAGE_URL);
+  setOrCreateMetaTag('name', 'twitter:image:alt', OG_IMAGE_ALT);
+  syncCanonicalTag(canonicalUrl);
+  syncStructuredData(route);
 }
 
-export function App() {
-  const [pathname, setPathname] = useState(() => {
-    const raw = window.location.pathname;
-    const normalized = normalizePath(raw);
-    if (normalized !== raw) {
-      window.history.replaceState(null, '', `${normalized}${window.location.search}${window.location.hash}`);
-    }
-    return normalized;
-  });
-  const [theme, setTheme] = useState<Theme>(readInitialTheme);
+export interface AppShellProps {
+  route: AppRoute;
+  theme: Theme;
+  onNavigate: (path: string) => void;
+  onToggleTheme: () => void;
+  children: ReactNode;
+}
 
-  const route = matchRoute(pathname);
-
-  useEffect(() => {
-    const onPopState = () => {
-      const raw = window.location.pathname;
-      const normalized = normalizePath(raw);
-      if (normalized !== raw) {
-        window.history.replaceState(null, '', `${normalized}${window.location.search}${window.location.hash}`);
-      }
-      setPathname(normalized);
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
-
-  useEffect(() => {
-    updateHeadMeta(matchRoute(pathname));
-  }, [pathname]);
-
-  const navigate = useCallback((nextPath: string) => {
-    const target = normalizePath(nextPath);
-    if (window.location.pathname !== target) {
-      window.history.pushState(null, '', target);
-      setPathname(target);
-      window.scrollTo({ top: 0 });
-    }
-  }, []);
-
-  function toggleTheme() {
-    const next: Theme = theme === 'dark' ? 'light' : 'dark';
-    setTheme(next);
-    applyTheme(next);
-  }
-
+export function AppShell({
+  route,
+  theme,
+  onNavigate,
+  onToggleTheme,
+  children,
+}: AppShellProps) {
   return (
     <ErrorBoundary>
       <ElasticScrollWrapper>
@@ -203,14 +180,16 @@ export function App() {
               paddingTop: 'env(safe-area-inset-top)',
             }}
           >
-            <div className="max-w-[1040px] mx-auto px-6 h-16 flex items-center justify-between gap-4 sm:gap-6">
+            <div className="max-w-[1040px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2.5 sm:gap-6">
               <a
                 href="/"
                 onClick={(e) => {
+                  if (!shouldInterceptLink(e)) return;
                   e.preventDefault();
-                  navigate('/');
+                  onNavigate('/');
                 }}
-                className="btn-transition inline-flex items-center gap-2 text-base font-semibold tracking-tight whitespace-nowrap shrink-0"
+                aria-current={route.page === 'home' ? 'page' : undefined}
+                className="btn-transition inline-flex items-center gap-2 text-base font-semibold tracking-tight whitespace-nowrap shrink-0 min-h-[44px]"
                 style={{ color: 'var(--text-primary)' }}
               >
                 <span
@@ -227,13 +206,14 @@ export function App() {
 
               <nav
                 aria-label="Primary navigation"
-                className="flex items-center gap-4 sm:gap-6 text-sm"
+                className="flex items-center gap-3 sm:gap-6 text-sm"
               >
                 <a
                   href="/new"
                   onClick={(e) => {
+                    if (!shouldInterceptLink(e)) return;
                     e.preventDefault();
-                    navigate('/new');
+                    onNavigate('/new');
                   }}
                   aria-current={route.page === 'new' ? 'page' : undefined}
                   className={`btn-transition whitespace-nowrap shrink-0 min-h-[44px] inline-flex items-center ${
@@ -248,8 +228,9 @@ export function App() {
                 <a
                   href="/dashboard"
                   onClick={(e) => {
+                    if (!shouldInterceptLink(e)) return;
                     e.preventDefault();
-                    navigate('/dashboard');
+                    onNavigate('/dashboard');
                   }}
                   aria-current={route.page === 'dashboard' ? 'page' : undefined}
                   className={`btn-transition whitespace-nowrap shrink-0 min-h-[44px] inline-flex items-center ${
@@ -267,7 +248,7 @@ export function App() {
               <div className="flex items-center shrink-0">
                 <button
                   type="button"
-                  onClick={toggleTheme}
+                  onClick={onToggleTheme}
                   aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
                   className="btn-transition inline-flex items-center justify-center min-w-[44px] min-h-[44px] radius-token border hover:bg-[var(--bg-subtle)] cursor-pointer"
                   style={{
@@ -281,70 +262,166 @@ export function App() {
             </div>
           </header>
 
-          <main id="main-content" className="flex-1 w-full max-w-[1040px] mx-auto px-6 py-10 sm:py-14">
-            {route.page === 'home' ? (
-              <HomePage onNavigate={navigate} />
-            ) : (
-              <Suspense
-                fallback={
-                  <div className="max-w-[520px] space-y-5" aria-busy="true">
-                    <p role="status" className="sr-only">
-                      Loading page...
-                    </p>
-                    <Skeleton className="h-8 w-56" />
-                    <Skeleton className="h-4 w-80 max-w-full" />
-                    <Skeleton className="h-11 w-40" />
-                  </div>
-                }
-              >
-                {route.page === 'new' && <CreateVaultPage onNavigate={navigate} />}
-                {route.page === 'vault' && <VaultPage vaultId={route.vaultId} onNavigate={navigate} />}
-                {route.page === 'dashboard' && <DashboardPage onNavigate={navigate} />}
-                {route.page === 'privacy' && <PrivacyPage />}
-                {route.page === 'terms' && <TermsPage />}
-                {route.page === 'notfound' && <NotFoundPage onNavigate={navigate} />}
-              </Suspense>
-            )}
+          <main id="main-content" className="flex-1 w-full max-w-[1040px] mx-auto px-4 sm:px-6 py-10 sm:py-14">
+            {children}
           </main>
 
-        <footer
-          className="border-t"
-          style={{
-            borderColor: 'var(--border-hairline)',
-            paddingBottom: 'env(safe-area-inset-bottom)',
-          }}
-        >
-          <div
-            className="max-w-[1040px] mx-auto px-6 py-6 flex flex-wrap items-center justify-between gap-4 text-xs"
-            style={{ color: 'var(--text-muted)' }}
+          <footer
+            className="border-t"
+            style={{
+              borderColor: 'var(--border-hairline)',
+              paddingBottom: 'env(safe-area-inset-bottom)',
+            }}
           >
-            <span>VaultLink · Client-side AES-256-GCM encryption</span>
-            <div className="flex items-center gap-5">
-              <a
-                href="/privacy"
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigate('/privacy');
-                }}
-                className="hover:underline min-h-[44px] inline-flex items-center whitespace-nowrap"
-              >
-                Privacy Policy
-              </a>
-              <a
-                href="/terms"
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigate('/terms');
-                }}
-                className="hover:underline min-h-[44px] inline-flex items-center whitespace-nowrap"
-              >
-                Terms of Service
-              </a>
-            </div>
+            <div
+              className="max-w-[1040px] mx-auto px-4 sm:px-6 py-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <span>VaultLink · Client-side AES-256-GCM encryption</span>
+              <nav aria-label="Footer navigation" className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                <a
+                  href="/"
+                  onClick={(e) => {
+                    if (!shouldInterceptLink(e)) return;
+                    e.preventDefault();
+                    onNavigate('/');
+                  }}
+                  className="hover:underline min-h-[44px] inline-flex items-center whitespace-nowrap"
+                >
+                  Overview
+                </a>
+                <a
+                  href="/new"
+                  onClick={(e) => {
+                    if (!shouldInterceptLink(e)) return;
+                    e.preventDefault();
+                    onNavigate('/new');
+                  }}
+                  className="hover:underline min-h-[44px] inline-flex items-center whitespace-nowrap"
+                >
+                  New Vault
+                </a>
+                <a
+                  href="/privacy"
+                  onClick={(e) => {
+                    if (!shouldInterceptLink(e)) return;
+                    e.preventDefault();
+                    onNavigate('/privacy');
+                  }}
+                  className="hover:underline min-h-[44px] inline-flex items-center whitespace-nowrap"
+                >
+                  Privacy Policy
+                </a>
+                <a
+                  href="/terms"
+                  onClick={(e) => {
+                    if (!shouldInterceptLink(e)) return;
+                    e.preventDefault();
+                    onNavigate('/terms');
+                  }}
+                  className="hover:underline min-h-[44px] inline-flex items-center whitespace-nowrap"
+                >
+                  Terms of Service
+                </a>
+                <a
+                  href="/llms.txt"
+                  className="hover:underline min-h-[44px] inline-flex items-center whitespace-nowrap"
+                >
+                  llms.txt
+                </a>
+              </nav>
             </div>
           </footer>
         </div>
       </ElasticScrollWrapper>
     </ErrorBoundary>
+  );
+}
+
+export interface AppProps {
+  initialPath?: string;
+}
+
+export function App({ initialPath }: AppProps = {}) {
+  const [pathname, setPathname] = useState(() => {
+    if (initialPath !== undefined) {
+      return normalizePathname(initialPath);
+    }
+    if (typeof window === 'undefined') {
+      return '/';
+    }
+    const raw = window.location.pathname;
+    const normalized = normalizePathname(raw);
+    if (normalized !== raw) {
+      window.history.replaceState(null, '', `${normalized}${window.location.search}${window.location.hash}`);
+    }
+    return normalized;
+  });
+  const [theme, setTheme] = useState<Theme>('dark');
+
+  const route = matchRoute(pathname);
+
+  useEffect(() => {
+    setTheme(readInitialTheme());
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const raw = window.location.pathname;
+      const normalized = normalizePathname(raw);
+      if (normalized !== raw) {
+        window.history.replaceState(null, '', `${normalized}${window.location.search}${window.location.hash}`);
+      }
+      setPathname(normalized);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    updateHeadMeta(matchRoute(pathname));
+  }, [pathname]);
+
+  const navigate = useCallback((nextPath: string) => {
+    const target = normalizePathname(nextPath);
+    if (typeof window !== 'undefined' && window.location.pathname !== target) {
+      window.history.pushState(null, '', target);
+      setPathname(target);
+      window.scrollTo({ top: 0 });
+    }
+  }, []);
+
+  function toggleTheme() {
+    const next: Theme = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    applyTheme(next);
+  }
+
+  return (
+    <AppShell route={route} theme={theme} onNavigate={navigate} onToggleTheme={toggleTheme}>
+      {route.page === 'home' ? (
+        <HomePage onNavigate={navigate} />
+      ) : (
+        <Suspense
+          fallback={
+            <div className="max-w-[520px] space-y-5" aria-busy="true">
+              <p role="status" className="sr-only">
+                Loading page...
+              </p>
+              <Skeleton className="h-8 w-56" />
+              <Skeleton className="h-4 w-80 max-w-full" />
+              <Skeleton className="h-11 w-40" />
+            </div>
+          }
+        >
+          {route.page === 'new' && <CreateVaultPage onNavigate={navigate} />}
+          {route.page === 'vault' && <VaultPage vaultId={route.vaultId} onNavigate={navigate} />}
+          {route.page === 'dashboard' && <DashboardPage onNavigate={navigate} />}
+          {route.page === 'privacy' && <PrivacyPage onNavigate={navigate} />}
+          {route.page === 'terms' && <TermsPage onNavigate={navigate} />}
+          {route.page === 'notfound' && <NotFoundPage onNavigate={navigate} />}
+        </Suspense>
+      )}
+    </AppShell>
   );
 }
