@@ -43,19 +43,23 @@ function matchRoute(pathname: string):
   if (normalized === '/terms') return { page: 'terms' };
   const vaultMatch = normalized.match(/^\/v\/([^/]+)$/);
   if (vaultMatch) {
-    return { page: 'vault', vaultId: decodeURIComponent(vaultMatch[1]) };
+    try {
+      return { page: 'vault', vaultId: decodeURIComponent(vaultMatch[1]) };
+    } catch {
+      return { page: 'notfound' };
+    }
   }
   return { page: 'notfound' };
 }
 
 function updateHeadMeta(route: ReturnType<typeof matchRoute>) {
   const titles: Record<typeof route.page, string> = {
-    home: 'VaultLink — Zero-Knowledge Encrypted Folders',
-    vault: 'Vault — VaultLink',
-    dashboard: 'Dashboard — VaultLink',
-    privacy: 'Privacy Policy — VaultLink',
-    terms: 'Terms of Service — VaultLink',
-    notfound: 'Not Found — VaultLink',
+    home: 'VaultLink | Zero-Knowledge Encrypted Folders',
+    vault: 'Vault | VaultLink',
+    dashboard: 'Dashboard | VaultLink',
+    privacy: 'Privacy Policy | VaultLink',
+    terms: 'Terms of Service | VaultLink',
+    notfound: 'Not Found | VaultLink',
   };
   document.title = titles[route.page];
 }
@@ -130,7 +134,7 @@ export function App() {
                   e.preventDefault();
                   navigate('/');
                 }}
-                className="whitespace-nowrap shrink-0 hover:underline min-h-[40px] inline-flex items-center"
+                className="whitespace-nowrap shrink-0 hover:underline min-h-[44px] inline-flex items-center"
                 style={{
                   color: route.page === 'home' ? 'var(--text-primary)' : 'var(--text-secondary)',
                 }}
@@ -143,7 +147,7 @@ export function App() {
                   e.preventDefault();
                   navigate('/dashboard');
                 }}
-                className="whitespace-nowrap shrink-0 hover:underline min-h-[40px] inline-flex items-center"
+                className="whitespace-nowrap shrink-0 hover:underline min-h-[44px] inline-flex items-center"
                 style={{
                   color:
                     route.page === 'dashboard' ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -198,7 +202,7 @@ export function App() {
                   e.preventDefault();
                   navigate('/privacy');
                 }}
-                className="hover:underline min-h-[36px] inline-flex items-center whitespace-nowrap"
+                className="hover:underline min-h-[44px] inline-flex items-center whitespace-nowrap"
               >
                 Privacy Policy
               </a>
@@ -208,7 +212,7 @@ export function App() {
                   e.preventDefault();
                   navigate('/terms');
                 }}
-                className="hover:underline min-h-[36px] inline-flex items-center whitespace-nowrap"
+                className="hover:underline min-h-[44px] inline-flex items-center whitespace-nowrap"
               >
                 Terms of Service
               </a>

@@ -59,7 +59,7 @@ async function fetchWithTimeout(
   timeoutMs: number
 ): Promise<Response> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } catch (err) {
@@ -76,7 +76,7 @@ async function fetchWithTimeout(
       detail: 'Unable to reach the server. Check your connection and try again.',
     });
   } finally {
-    window.clearTimeout(timer);
+    globalThis.clearTimeout(timer);
   }
 }
 
@@ -109,7 +109,7 @@ async function requestJson<T>(
         if (isIdempotentGet && res.status >= 500 && attempt < maxRetries) {
           attempt++;
           const jitter = Math.random() * 120;
-          await new Promise((r) => window.setTimeout(r, 250 * 2 ** (attempt - 1) + jitter));
+          await new Promise((r) => globalThis.setTimeout(r, 250 * 2 ** (attempt - 1) + jitter));
           continue;
         }
         throw await parseErrorResponse(res);
@@ -119,7 +119,7 @@ async function requestJson<T>(
       if (isIdempotentGet && err instanceof ApiError && err.status === 0 && attempt < maxRetries) {
         attempt++;
         const jitter = Math.random() * 120;
-        await new Promise((r) => window.setTimeout(r, 250 * 2 ** (attempt - 1) + jitter));
+        await new Promise((r) => globalThis.setTimeout(r, 250 * 2 ** (attempt - 1) + jitter));
         continue;
       }
       throw err;
@@ -291,7 +291,7 @@ export async function downloadEncryptedBlob(url: string): Promise<ArrayBuffer> {
       if (!res.ok) {
         if (res.status >= 500 && attempt < 2) {
           attempt++;
-          await new Promise((r) => window.setTimeout(r, 250 * 2 ** (attempt - 1)));
+          await new Promise((r) => globalThis.setTimeout(r, 250 * 2 ** (attempt - 1)));
           continue;
         }
         throw await parseErrorResponse(res);
@@ -300,7 +300,7 @@ export async function downloadEncryptedBlob(url: string): Promise<ArrayBuffer> {
     } catch (err) {
       if (err instanceof ApiError && err.status === 0 && attempt < 2) {
         attempt++;
-        await new Promise((r) => window.setTimeout(r, 250 * 2 ** (attempt - 1)));
+        await new Promise((r) => globalThis.setTimeout(r, 250 * 2 ** (attempt - 1)));
         continue;
       }
       throw err;

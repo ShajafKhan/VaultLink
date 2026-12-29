@@ -5,6 +5,7 @@ import {
   commitManifest,
   deleteVault,
   downloadEncryptedBlob,
+  getAppConfig,
   getFileDownloadUrl,
   presignFileUpload,
   uploadEncryptedBlob,
@@ -48,6 +49,7 @@ import {
 } from '../components/Icons';
 import { type ActivePreview, PreviewModal } from '../components/PreviewModal';
 import { ReportModal } from '../components/ReportModal';
+import { TurnstileWidget } from '../components/TurnstileWidget';
 import { VaultCreatedModal } from '../components/VaultCreatedModal';
 
 interface VaultPageProps {
@@ -77,6 +79,10 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
   const [meta, setMeta] = useState<AccessVaultResponse | null>(null);
   const [loadingMeta, setLoadingMeta] = useState(true);
   const [notFoundError, setNotFoundError] = useState<string | null>(null);
+
+  const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
 
   const [passphrase, setPassphrase] = useState('');
   const [showPassphrase, setShowPassphrase] = useState(false);
@@ -170,13 +176,17 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     };
   }, []);
 
+  const handleTurnstileToken = useCallback((token: string | null) => {
+    setTurnstileToken(token);
+  }, []);
+
   // Load vault metadata on route mount (guarded against stale navigation responses)
-  const fetchMeta = useCallback(async () => {
+  const fetchMeta = useCallback(async (token?: string) => {
     const reqId = ++metaRequestIdRef.current;
     setLoadingMeta(true);
     setNotFoundError(null);
     try {
-      const response = await accessVault(vaultId);
+      const response = await accessVault(vaultId, token);
       if (reqId !== metaRequestIdRef.current) return;
       setMeta(response);
       setManifestVersion(response.manifestVersion);
@@ -198,8 +208,36 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
   }, [vaultId]);
 
   useEffect(() => {
+    let active = true;
+    const reqId = ++metaRequestIdRef.current;
     lockVault();
-    void fetchMeta();
+    setMeta(null);
+    setNotFoundError(null);
+    setGateError(null);
+    setTurnstileToken(null);
+    setLoadingMeta(true);
+
+    getAppConfig()
+      .then((cfg) => {
+        if (!active || reqId !== metaRequestIdRef.current) return;
+        const siteKey = cfg.turnstileEnabled && cfg.turnstileSiteKey ? cfg.turnstileSiteKey : null;
+        setTurnstileSiteKey(siteKey);
+        if (siteKey) {
+          // Wait for explicit Turnstile verification before calling /access
+          setLoadingMeta(false);
+        } else {
+          void fetchMeta();
+        }
+      })
+      .catch(() => {
+        if (!active || reqId !== metaRequestIdRef.current) return;
+        setTurnstileSiteKey(null);
+        void fetchMeta();
+      });
+
+    return () => {
+      active = false;
+    };
   }, [vaultId, fetchMeta, lockVault]);
 
   // Sync URL query params for search and sort
@@ -223,9 +261,14 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
 
   async function handleDecryptSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!meta || unlocking) return;
+    if (unlocking) return;
+    if (!meta && !turnstileSiteKey) return;
     if (!passphrase) {
       setGateError('Enter the vault passphrase.');
+      return;
+    }
+    if (turnstileSiteKey && !meta && !turnstileToken) {
+      setGateError('Complete the bot verification check before unlocking.');
       return;
     }
 
@@ -233,18 +276,41 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     setGateError(null);
 
     try {
+      let activeMeta = meta;
+      let usedTurnstile = false;
+      if (!activeMeta) {
+        usedTurnstile = Boolean(turnstileSiteKey);
+        activeMeta = await accessVault(vaultId, turnstileToken ?? undefined);
+        setMeta(activeMeta);
+        setManifestVersion(activeMeta.manifestVersion);
+      }
+
       const { encryptionKey, editTokenHex: derivedEdit } = await deriveVaultKeys(
         passphrase,
-        meta.salt
+        activeMeta.salt
       );
-      let activeMeta = meta;
       let encryptedManifest: ArrayBuffer;
       try {
         encryptedManifest = await downloadEncryptedBlob(activeMeta.manifestDownloadUrl);
       } catch (dlErr) {
         if (dlErr instanceof ApiError && dlErr.status === 403) {
+          if (turnstileSiteKey && usedTurnstile) {
+            throw new ApiError({
+              status: 403,
+              title: 'Session expired',
+              detail: 'Download link expired. Complete verification again and retry.',
+            });
+          }
+          if (turnstileSiteKey && !turnstileToken) {
+            throw new ApiError({
+              status: 403,
+              title: 'Verification required',
+              detail: 'Complete the bot verification check to refresh vault access.',
+            });
+          }
           // Download link expired; refresh metadata once transparently
-          activeMeta = await accessVault(vaultId);
+          usedTurnstile = Boolean(turnstileSiteKey);
+          activeMeta = await accessVault(vaultId, turnstileToken ?? undefined);
           setMeta(activeMeta);
           encryptedManifest = await downloadEncryptedBlob(activeMeta.manifestDownloadUrl);
         } else {
@@ -264,7 +330,10 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
       setPassphrase('');
       setConflictDetected(false);
     } catch (err) {
-      if (err instanceof InvalidPassphraseError) {
+      if (err instanceof ApiError && err.status === 404) {
+        setMeta(null);
+        setNotFoundError('This vault does not exist, was deleted, or has expired.');
+      } else if (err instanceof InvalidPassphraseError) {
         setGateError('Incorrect passphrase. Please verify and try again.');
       } else if (err instanceof CorruptedDataError) {
         setGateError('Unable to load vault data. The encrypted manifest may be corrupted.');
@@ -275,16 +344,23 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
       }
     } finally {
       setUnlocking(false);
+      if (turnstileSiteKey) {
+        setTurnstileResetKey((k) => k + 1);
+      }
     }
   }
 
   async function reloadLatestManifest() {
     if (!sessionKey || actionBusy) return;
+    if (turnstileSiteKey && !turnstileToken) {
+      setWorkspaceError('Complete the bot verification check before reloading.');
+      return;
+    }
     setActionBusy(true);
     setWorkspaceError(null);
     setStatusMessage('Reloading latest manifest...');
     try {
-      const latestMeta = await accessVault(vaultId);
+      const latestMeta = await accessVault(vaultId, turnstileToken ?? undefined);
       const encBytes = await downloadEncryptedBlob(latestMeta.manifestDownloadUrl);
       const decrypted = await decryptManifest(sessionKey, encBytes, latestMeta.manifestIv);
       setMeta(latestMeta);
@@ -298,6 +374,9 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
       );
     } finally {
       setActionBusy(false);
+      if (turnstileSiteKey) {
+        setTurnstileResetKey((k) => k + 1);
+      }
     }
   }
 
@@ -584,7 +663,9 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
       }
     } catch (err) {
       if (reqId !== previewRequestIdRef.current) return;
-      if (err instanceof DOMException && err.name === 'OperationError') {
+      if (err instanceof CorruptedDataError) {
+        setPreviewError(err.message);
+      } else if (err instanceof DOMException && err.name === 'OperationError') {
         setPreviewError('This file failed integrity verification and may be corrupted.');
       } else {
         setPreviewError(
@@ -623,7 +704,9 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
       }
       setStatusMessage(`Downloaded ${entry.name}.`);
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'OperationError') {
+      if (err instanceof CorruptedDataError) {
+        setWorkspaceError(`"${entry.name}": ${err.message}`);
+      } else if (err instanceof DOMException && err.name === 'OperationError') {
         setWorkspaceError(`"${entry.name}" failed integrity verification and may be corrupted.`);
       } else {
         setWorkspaceError(
@@ -682,7 +765,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
   }
 
   // Not found / expired state
-  if (notFoundError || !meta) {
+  if (notFoundError || (!meta && !turnstileSiteKey)) {
     return (
       <div className="max-w-[560px] space-y-4">
         <h1 className="text-2xl font-semibold">Vault unavailable</h1>
@@ -710,7 +793,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
   }
 
   // Screen 3: Decryption Gate
-  if (!manifest || !sessionKey) {
+  if (!manifest || !sessionKey || !meta) {
     return (
       <div className="max-w-[480px] space-y-8">
         <div className="space-y-2">
@@ -720,8 +803,12 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
             style={{ color: 'var(--text-secondary)' }}
           >
             <span className="font-mono-tabular">{vaultId}</span>
-            <span aria-hidden="true">·</span>
-            <span className="tabular-nums">Expires {formatDate(meta.expiresAt)}</span>
+            {meta && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums">Expires {formatDate(meta.expiresAt)}</span>
+              </>
+            )}
           </div>
         </div>
 
@@ -770,6 +857,14 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
             )}
           </div>
 
+          {turnstileSiteKey && (
+            <TurnstileWidget
+              siteKey={turnstileSiteKey}
+              onToken={handleTurnstileToken}
+              resetKey={turnstileResetKey}
+            />
+          )}
+
           <button
             type="submit"
             disabled={unlocking}
@@ -791,7 +886,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
           <button
             type="button"
             onClick={() => setReportOpen(true)}
-            className="btn-transition hover:underline whitespace-nowrap min-h-[36px]"
+            className="btn-transition hover:underline whitespace-nowrap min-h-[44px]"
             style={{ color: 'var(--text-secondary)' }}
           >
             Report vault
@@ -948,14 +1043,23 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
             borderColor: 'var(--status-warning)',
           }}
         >
-          <p className="text-sm" style={{ color: 'var(--status-warning)' }}>
-            This vault was updated from another device. Reload to fetch the latest file list before saving changes.
-          </p>
+          <div className="space-y-3">
+            <p className="text-sm" style={{ color: 'var(--status-warning)' }}>
+              This vault was updated from another device. Reload to fetch the latest file list before saving changes.
+            </p>
+            {turnstileSiteKey && (
+              <TurnstileWidget
+                siteKey={turnstileSiteKey}
+                onToken={handleTurnstileToken}
+                resetKey={turnstileResetKey}
+              />
+            )}
+          </div>
           <button
             type="button"
             onClick={() => void reloadLatestManifest()}
             disabled={actionBusy}
-            className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[40px] radius-token border text-xs font-medium whitespace-nowrap"
+            className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[44px] radius-token border text-xs font-medium whitespace-nowrap"
             style={{ borderColor: 'var(--status-warning)', color: 'var(--text-primary)' }}
           >
             <RefreshIcon className="w-3.5 h-3.5" />
@@ -1080,7 +1184,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
                               if (e.key === 'Escape') setRenamingId(null);
                             }}
                             autoFocus
-                            className="px-2.5 min-h-[38px] flex-1 min-w-0 radius-token border text-sm"
+                            className="px-2.5 min-h-[44px] flex-1 min-w-0 radius-token border text-sm"
                             style={{
                               backgroundColor: 'var(--bg-canvas)',
                               borderColor: 'var(--accent-primary)',
@@ -1090,7 +1194,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
                           <button
                             type="button"
                             onClick={() => void handleRenameConfirm(entry.id)}
-                            className="btn-transition px-2.5 min-h-[38px] radius-token text-xs font-medium"
+                            className="btn-transition px-2.5 min-h-[44px] radius-token text-xs font-medium"
                             style={{ backgroundColor: 'var(--accent-primary)', color: 'var(--accent-fg)' }}
                           >
                             Save
@@ -1098,7 +1202,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
                           <button
                             type="button"
                             onClick={() => setRenamingId(null)}
-                            className="btn-transition px-2.5 min-h-[38px] radius-token border text-xs"
+                            className="btn-transition px-2.5 min-h-[44px] radius-token border text-xs"
                             style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}
                           >
                             Cancel
@@ -1108,7 +1212,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
                         <button
                           type="button"
                           onClick={() => void handlePreview(entry)}
-                          className="text-sm font-medium truncate max-w-full block text-left hover:underline min-h-[40px]"
+                          className="text-sm font-medium truncate max-w-full block text-left hover:underline min-h-[44px]"
                         >
                           {entry.name}
                         </button>
@@ -1138,7 +1242,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
                           type="button"
                           onClick={() => void handlePreview(entry)}
                           aria-label={`Preview ${entry.name}`}
-                          className="btn-transition px-2.5 min-h-[40px] radius-token text-xs font-medium hover:bg-[var(--bg-subtle)]"
+                          className="btn-transition px-2.5 min-h-[44px] radius-token text-xs font-medium hover:bg-[var(--bg-subtle)]"
                           style={{ color: 'var(--text-primary)' }}
                         >
                           Preview
@@ -1147,7 +1251,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
                           type="button"
                           onClick={() => void handleDownload(entry)}
                           aria-label={`Download ${entry.name}`}
-                          className="btn-transition inline-flex items-center justify-center min-w-[40px] min-h-[40px] radius-token hover:bg-[var(--bg-subtle)]"
+                          className="btn-transition inline-flex items-center justify-center min-w-[44px] min-h-[44px] radius-token hover:bg-[var(--bg-subtle)]"
                           style={{ color: 'var(--text-secondary)' }}
                         >
                           <DownloadIcon className="w-4 h-4" />
@@ -1159,7 +1263,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
                             setRenameDraft(entry.name);
                           }}
                           disabled={actionBusy}
-                          className="btn-transition px-2.5 min-h-[40px] radius-token text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                          className="btn-transition px-2.5 min-h-[44px] radius-token text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50"
                           style={{ color: 'var(--text-secondary)' }}
                         >
                           Rename
@@ -1171,7 +1275,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
                             replaceInputRef.current?.click();
                           }}
                           disabled={actionBusy}
-                          className="btn-transition px-2.5 min-h-[40px] radius-token text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                          className="btn-transition px-2.5 min-h-[44px] radius-token text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50"
                           style={{ color: 'var(--text-secondary)' }}
                         >
                           Replace
@@ -1181,7 +1285,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
                           onClick={() => setDeleteFileTarget(entry)}
                           disabled={actionBusy}
                           aria-label={`Delete ${entry.name}`}
-                          className="btn-transition inline-flex items-center justify-center min-w-[40px] min-h-[40px] radius-token hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                          className="btn-transition inline-flex items-center justify-center min-w-[44px] min-h-[44px] radius-token hover:bg-[var(--bg-subtle)] disabled:opacity-50"
                           style={{ color: 'var(--status-danger)' }}
                         >
                           <TrashIcon className="w-4 h-4" />
@@ -1201,7 +1305,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
         <button
           type="button"
           onClick={() => setReportOpen(true)}
-          className="btn-transition hover:underline min-h-[40px]"
+          className="btn-transition hover:underline min-h-[44px]"
           style={{ color: 'var(--text-muted)' }}
         >
           Report vault

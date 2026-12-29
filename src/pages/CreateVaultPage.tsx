@@ -1,9 +1,10 @@
-import { type ChangeEvent, type DragEvent, type FormEvent, useRef, useState } from 'react';
+import { type ChangeEvent, type DragEvent, type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ApiError,
   commitManifest,
   createVault,
   deleteVault,
+  getAppConfig,
   presignFileUpload,
   uploadEncryptedBlob,
 } from '../api/client';
@@ -30,6 +31,7 @@ import {
   type TtlDays,
 } from '../shared/schemas';
 import { CloseIcon, EyeIcon, EyeOffIcon, UploadIcon } from '../components/Icons';
+import { TurnstileWidget } from '../components/TurnstileWidget';
 import { VaultCreatedModal } from '../components/VaultCreatedModal';
 
 interface CreateVaultPageProps {
@@ -51,6 +53,10 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
   const [ttlDays, setTtlDays] = useState<TtlDays>(DEFAULT_TTL_DAYS);
   const [dragActive, setDragActive] = useState(false);
 
+  const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+
   const [fileError, setFileError] = useState<string | null>(null);
   const [passphraseError, setPassphraseError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -58,6 +64,26 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const [createdVault, setCreatedVault] = useState<{ vaultId: string; expiresAt: string } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getAppConfig()
+      .then((cfg) => {
+        if (!active) return;
+        setTurnstileSiteKey(cfg.turnstileEnabled && cfg.turnstileSiteKey ? cfg.turnstileSiteKey : null);
+      })
+      .catch(() => {
+        if (!active) return;
+        setTurnstileSiteKey(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleTurnstileToken = useCallback((token: string | null) => {
+    setTurnstileToken(token);
+  }, []);
 
   const totalQueuedBytes = queuedFiles.reduce(
     (sum, item) => sum + item.file.size + GCM_TAG_OVERHEAD_BYTES,
@@ -155,6 +181,11 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
       return;
     }
 
+    if (turnstileSiteKey && !turnstileToken) {
+      setSubmitError('Complete the bot verification check before creating a vault.');
+      return;
+    }
+
     setBusy(true);
     setStatusMessage('Deriving encryption keys locally...');
 
@@ -186,6 +217,7 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
         manifestIv: initialEncrypted.ivBase64,
         editTokenHash: editTokenHashHex,
         ttlDays,
+        ...(turnstileToken ? { turnstileToken } : {}),
       });
       createdVaultId = created.vaultId;
 
@@ -256,6 +288,9 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
       );
     } finally {
       setBusy(false);
+      if (turnstileSiteKey) {
+        setTurnstileResetKey((k) => k + 1);
+      }
     }
   }
 
@@ -424,7 +459,7 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
                 type="button"
                 onClick={handleGeneratePassphrase}
                 disabled={busy}
-                className="btn-transition text-xs font-medium min-h-[36px] px-2.5 radius-token hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                className="btn-transition text-xs font-medium min-h-[44px] px-2.5 radius-token hover:bg-[var(--bg-subtle)] disabled:opacity-50"
                 style={{ color: 'var(--accent-primary)' }}
               >
                 Generate strong passphrase
@@ -552,6 +587,14 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
           className="pt-8 border-t space-y-4"
           style={{ borderColor: 'var(--border-hairline)' }}
         >
+          {turnstileSiteKey && (
+            <TurnstileWidget
+              siteKey={turnstileSiteKey}
+              onToken={handleTurnstileToken}
+              resetKey={turnstileResetKey}
+            />
+          )}
+
           {submitError && (
             <p className="text-sm" role="alert" style={{ color: 'var(--status-danger)' }}>
               {submitError}

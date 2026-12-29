@@ -1,0 +1,1716 @@
+import {
+  accessVaultRequestSchema,
+  commitManifestRequestSchema,
+  createVaultRequestSchema,
+  FILE_ID_REGEX,
+  MAX_ENCRYPTED_FILE_BYTES,
+  MAX_FILE_BYTES,
+  MAX_MANIFEST_BYTES,
+  MAX_VAULT_BYTES,
+  presignFileRequestSchema,
+  reportVaultRequestSchema,
+  VAULT_ID_REGEX,
+} from '../../src/shared/schemas';
+import { purgeVault, runScheduledCleanup } from './cleanup';
+import {
+  constantTimeHexEqual,
+  fileBlobKey,
+  generateOpaqueToken,
+  generateVaultId,
+  manifestBlobKey,
+  sha256Hex,
+  verifyEditToken,
+} from './crypto';
+import type { Env } from './env';
+
+const TOKEN_TTL_MS = 5 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+interface VaultRow {
+  id: string;
+  salt: string;
+  manifest_iv: string;
+  manifest_version: number;
+  manifest_ready: number;
+  edit_token_hash: string;
+  total_bytes: number;
+  expires_at: string;
+  created_at: string;
+}
+
+interface FileRow {
+  id: string;
+  vault_id: string;
+  size_bytes: number;
+  status: string;
+  created_at: string;
+}
+
+interface BlobTokenRow {
+  token: string;
+  mode: string;
+  kind: string;
+  vault_id: string;
+  file_id: string | null;
+  expected_size_bytes: number | null;
+  manifest_iv: string | null;
+  base_version: number | null;
+  committed_file_ids: string | null;
+  removed_file_ids: string | null;
+  is_initial_manifest: number;
+  used: number;
+  expires_at_ms: number;
+}
+
+function redactPath(rawPath: string): string {
+  return rawPath.replace(/\/api\/blob\/(upload|download)\/[^/?#]+/gi, '/api/blob/$1/[redacted]');
+}
+
+function safeDecodeURIComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return '';
+  }
+}
+
+function isExpired(expiresAt: string): boolean {
+  return Date.parse(expiresAt) <= Date.now();
+}
+
+function getClientIp(request: Request): string {
+  return request.headers.get('CF-Connecting-IP') || 'unknown';
+}
+
+function resolveAllowedOrigin(env: Env): string | null {
+  const raw = env.APP_URL?.trim();
+  if (!raw) return null;
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return null;
+  }
+}
+
+function baseSecurityHeaders(env: Env, requestId: string, origin: string | null): Headers {
+  const isProd = env.ENVIRONMENT === 'production';
+  const cspDirectives = [
+    "default-src 'self'",
+    "base-uri 'self'",
+    "object-src 'self' blob:",
+    "frame-ancestors 'self'",
+    "frame-src 'self' blob: https://challenges.cloudflare.com",
+    "img-src 'self' data: blob:",
+    "media-src 'self' blob:",
+    "font-src 'self' https://fonts.gstatic.com",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com",
+    "connect-src 'self' https://challenges.cloudflare.com",
+  ].join('; ');
+
+  const headers = new Headers({
+    'X-Request-Id': requestId,
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'SAMEORIGIN',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+    'Content-Security-Policy': cspDirectives,
+    'Cache-Control': 'no-store',
+  });
+  if (isProd) {
+    headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  const allowedOrigin = resolveAllowedOrigin(env);
+  if (allowedOrigin && origin && origin === allowedOrigin) {
+    headers.set('Access-Control-Allow-Origin', allowedOrigin);
+    headers.set('Vary', 'Origin');
+    headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    headers.set('Access-Control-Allow-Headers', 'Content-Type, X-Edit-Token, Authorization');
+    headers.set('Access-Control-Max-Age', '600');
+  }
+  return headers;
+}
+
+function jsonResponse(
+  data: unknown,
+  status: number,
+  headers: Headers,
+  contentType = 'application/json; charset=utf-8'
+): Response {
+  headers.set('Content-Type', contentType);
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+function problemResponse(
+  request: Request,
+  headers: Headers,
+  requestId: string,
+  status: number,
+  typeSlug: string,
+  title: string,
+  detail: string
+): Response {
+  const url = new URL(request.url);
+  return jsonResponse(
+    {
+      type: `https://vaultlink.app/errors/${typeSlug}`,
+      title,
+      status,
+      detail,
+      instance: redactPath(`${url.pathname}${url.search}`),
+      requestId,
+    },
+    status,
+    headers,
+    'application/problem+json'
+  );
+}
+
+async function checkRateLimit(
+  env: Env,
+  bucketKey: string,
+  maxRequests: number,
+  windowMs: number
+): Promise<boolean> {
+  const now = Date.now();
+  const nextReset = now + windowMs;
+  const row = await env.DB.prepare(
+    `INSERT INTO rate_limits (bucket_key, count, reset_at_ms)
+     VALUES (?, 1, ?)
+     ON CONFLICT(bucket_key) DO UPDATE SET
+       count = CASE WHEN reset_at_ms <= ? THEN 1 ELSE count + 1 END,
+       reset_at_ms = CASE WHEN reset_at_ms <= ? THEN ? ELSE reset_at_ms END
+     RETURNING count`
+  )
+    .bind(bucketKey, nextReset, now, now, nextReset)
+    .first<{ count: number }>();
+
+  return (row?.count ?? 1) <= maxRequests;
+}
+
+async function verifyTurnstileIfConfigured(
+  env: Env,
+  token: string | undefined,
+  remoteIp: string
+): Promise<boolean> {
+  const secret = env.TURNSTILE_SECRET_KEY?.trim();
+  if (!secret) return true;
+  if (!token) return false;
+
+  try {
+    const body = new URLSearchParams({
+      secret,
+      response: token,
+      remoteip: remoteIp,
+    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    const resp = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      body,
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!resp.ok) return false;
+    const data = (await resp.json()) as { success?: boolean };
+    return data.success === true;
+  } catch {
+    return false;
+  }
+}
+
+async function parseJsonBody(request: Request, maxBytes = 256 * 1024): Promise<
+  { ok: true; data: unknown } | { ok: false; status: 400 | 413; title: string; detail: string }
+> {
+  const contentLength = Number(request.headers.get('Content-Length') ?? '0');
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    return {
+      ok: false,
+      status: 413,
+      title: 'Payload too large',
+      detail: 'Request body exceeds allowed size limits.',
+    };
+  }
+  const text = await request.text();
+  if (new TextEncoder().encode(text).byteLength > maxBytes) {
+    return {
+      ok: false,
+      status: 413,
+      title: 'Payload too large',
+      detail: 'Request body exceeds allowed size limits.',
+    };
+  }
+  if (!text) {
+    return { ok: true, data: {} };
+  }
+  try {
+    return { ok: true, data: JSON.parse(text) as unknown };
+  } catch {
+    return {
+      ok: false,
+      status: 400,
+      title: 'Invalid JSON',
+      detail: 'Request body must be valid JSON.',
+    };
+  }
+}
+
+function logRequest(
+  request: Request,
+  status: number,
+  durationMs: number,
+  requestId: string
+): void {
+  const url = new URL(request.url);
+  console.log(
+    JSON.stringify({
+      level: status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info',
+      requestId,
+      method: request.method,
+      path: redactPath(url.pathname),
+      status,
+      durationMs,
+      ts: new Date().toISOString(),
+    })
+  );
+}
+
+function safeParseIdArray(raw: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+async function handleRequest(
+  request: Request,
+  env: Env,
+  headers: Headers,
+  requestId: string
+): Promise<Response> {
+  const url = new URL(request.url);
+  const { pathname } = url;
+  const method = request.method.toUpperCase();
+  const ip = getClientIp(request);
+  const origin = request.headers.get('Origin');
+  const allowedOrigin = resolveAllowedOrigin(env);
+
+  if (pathname.startsWith('/api/') && method === 'OPTIONS') {
+    if (allowedOrigin && origin === allowedOrigin) {
+      return new Response(null, { status: 204, headers });
+    }
+    return new Response(null, { status: 403, headers });
+  }
+
+  // GET /health (live D1 + R2 check)
+  if (method === 'GET' && pathname === '/health') {
+    try {
+      await env.DB.prepare('SELECT 1 AS ok').first<{ ok: number }>();
+      await env.VAULT_BUCKET.list({ limit: 1 });
+      return jsonResponse(
+        { ok: true, status: 'ready', bindings: { d1: 'ok', r2: 'ok' }, ts: new Date().toISOString() },
+        200,
+        headers
+      );
+    } catch {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        503,
+        'unhealthy',
+        'Service unavailable',
+        'Database or object storage binding check failed.'
+      );
+    }
+  }
+
+  // GET /api/config
+  if (method === 'GET' && pathname === '/api/config') {
+    const turnstileSiteKey = env.VITE_TURNSTILE_SITE_KEY?.trim() || null;
+    const turnstileEnabled = Boolean(env.TURNSTILE_SECRET_KEY?.trim() && turnstileSiteKey);
+    return jsonResponse(
+      {
+        turnstileEnabled,
+        turnstileSiteKey: turnstileEnabled ? turnstileSiteKey : null,
+        googleOAuthEnabled: false,
+        maxFileBytes: MAX_FILE_BYTES,
+        maxVaultBytes: MAX_VAULT_BYTES,
+      },
+      200,
+      headers
+    );
+  }
+
+  // PUT /api/blob/upload/:token
+  const blobUploadMatch = pathname.match(/^\/api\/blob\/upload\/([^/]+)$/);
+  if (method === 'PUT' && blobUploadMatch) {
+    if (!(await checkRateLimit(env, `blob-upload:${ip}`, 120, 15 * 60 * 1000))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        429,
+        'rate-limited',
+        'Too many requests',
+        'Please wait before uploading more data.'
+      );
+    }
+
+    const token = safeDecodeURIComponent(blobUploadMatch[1]);
+    const record = await env.DB.prepare(
+      "SELECT * FROM blob_tokens WHERE token = ? AND mode = 'upload'"
+    )
+      .bind(token)
+      .first<BlobTokenRow>();
+
+    if (!record || record.used === 1 || record.expires_at_ms <= Date.now()) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        403,
+        'invalid-upload-token',
+        'Upload link expired',
+        'This upload URL is invalid or expired.'
+      );
+    }
+
+    const vault = await env.DB.prepare('SELECT * FROM vaults WHERE id = ?')
+      .bind(record.vault_id)
+      .first<VaultRow>();
+    if (!vault || isExpired(vault.expires_at)) {
+      if (vault) await purgeVault(env, vault.id);
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'vault-not-found',
+        'Vault not found',
+        'This vault does not exist or has expired.'
+      );
+    }
+
+    const body = await request.arrayBuffer();
+    if (body.byteLength === 0) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        400,
+        'empty-blob',
+        'Empty upload',
+        'Encrypted payload cannot be empty.'
+      );
+    }
+
+    if (record.kind === 'manifest') {
+      if (body.byteLength > MAX_MANIFEST_BYTES) {
+        return problemResponse(
+          request,
+          headers,
+          requestId,
+          413,
+          'manifest-too-large',
+          'Manifest too large',
+          'Encrypted manifest exceeds maximum allowed size.'
+        );
+      }
+
+      const isInitial = record.is_initial_manifest === 1;
+      if (!isInitial && record.base_version !== null && vault.manifest_version !== record.base_version) {
+        await env.DB.prepare('DELETE FROM blob_tokens WHERE token = ?').bind(token).run();
+        return problemResponse(
+          request,
+          headers,
+          requestId,
+          409,
+          'version-conflict',
+          'Vault was modified elsewhere',
+          'Reload the vault to fetch the latest file list before saving changes.'
+        );
+      }
+
+      const fileRows =
+        (
+          await env.DB.prepare('SELECT * FROM files WHERE vault_id = ?')
+            .bind(vault.id)
+            .all<FileRow>()
+        ).results ?? [];
+
+      const removedSet = new Set(safeParseIdArray(record.removed_file_ids));
+      const committedSet = new Set(safeParseIdArray(record.committed_file_ids));
+
+      // Verify committed pending blobs exist in R2 before committing
+      const verifiedCommitted = new Set<string>();
+      if (!isInitial) {
+        for (const fId of committedSet) {
+          if (removedSet.has(fId)) continue;
+          const head = await env.VAULT_BUCKET.head(fileBlobKey(vault.id, fId));
+          if (head) verifiedCommitted.add(fId);
+        }
+      }
+
+      // Compute projected total non-destructively before mutating D1 or R2
+      let nextTotalBytes = 0;
+      for (const row of fileRows) {
+        if (!isInitial && removedSet.has(row.id)) continue;
+        const willBeCommitted =
+          row.status === 'committed' || (!isInitial && verifiedCommitted.has(row.id));
+        if (willBeCommitted) {
+          nextTotalBytes += row.size_bytes;
+        }
+      }
+
+      if (nextTotalBytes > MAX_VAULT_BYTES) {
+        await env.DB.prepare('DELETE FROM blob_tokens WHERE token = ?').bind(token).run();
+        return problemResponse(
+          request,
+          headers,
+          requestId,
+          413,
+          'quota-exceeded',
+          'Vault storage limit reached',
+          'Total encrypted size exceeds the 250 MB limit.'
+        );
+      }
+
+      // Claim single-use upload token atomically
+      const claimed = await env.DB.prepare(
+        'UPDATE blob_tokens SET used = 1 WHERE token = ? AND used = 0 AND expires_at_ms > ?'
+      )
+        .bind(token, Date.now())
+        .run();
+      if ((claimed.meta.changes ?? 0) === 0) {
+        return problemResponse(
+          request,
+          headers,
+          requestId,
+          403,
+          'invalid-upload-token',
+          'Upload link expired',
+          'This upload URL has already been used or expired.'
+        );
+      }
+
+      const nextManifestIv = record.manifest_iv ?? vault.manifest_iv;
+      const expectedVersion = isInitial ? vault.manifest_version : (record.base_version ?? vault.manifest_version);
+      const nextVersion = isInitial ? vault.manifest_version : expectedVersion + 1;
+
+      // Guarded optimistic-lock UPDATE before mutating R2 or files table
+      const updated = await env.DB.prepare(
+        'UPDATE vaults SET manifest_iv = ?, manifest_version = ?, total_bytes = ?, manifest_ready = 1 WHERE id = ? AND manifest_version = ?'
+      )
+        .bind(nextManifestIv, nextVersion, nextTotalBytes, vault.id, expectedVersion)
+        .run();
+      if ((updated.meta.changes ?? 0) === 0) {
+        await env.DB.prepare('DELETE FROM blob_tokens WHERE token = ?').bind(token).run();
+        return problemResponse(
+          request,
+          headers,
+          requestId,
+          409,
+          'version-conflict',
+          'Vault was modified elsewhere',
+          'Reload the vault to fetch the latest file list before saving changes.'
+        );
+      }
+
+      await env.VAULT_BUCKET.put(manifestBlobKey(vault.id), body, {
+        httpMetadata: { contentType: 'application/octet-stream' },
+      });
+
+      if (!isInitial) {
+        const statements: D1PreparedStatement[] = [];
+        for (const fId of verifiedCommitted) {
+          statements.push(
+            env.DB.prepare("UPDATE files SET status = 'committed' WHERE id = ? AND vault_id = ?").bind(
+              fId,
+              vault.id
+            )
+          );
+        }
+        for (const fId of removedSet) {
+          statements.push(
+            env.DB.prepare('DELETE FROM files WHERE id = ? AND vault_id = ?').bind(fId, vault.id)
+          );
+        }
+        statements.push(env.DB.prepare('DELETE FROM blob_tokens WHERE token = ?').bind(token));
+        await env.DB.batch(statements);
+
+        if (removedSet.size > 0) {
+          await env.VAULT_BUCKET.delete([...removedSet].map((fId) => fileBlobKey(vault.id, fId)));
+        }
+      } else {
+        await env.DB.prepare('DELETE FROM blob_tokens WHERE token = ?').bind(token).run();
+      }
+
+      return jsonResponse({ manifestVersion: nextVersion, totalBytes: nextTotalBytes }, 200, headers);
+    }
+
+    // File blob upload
+    const fileId = record.file_id;
+    if (!fileId) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        400,
+        'invalid-token',
+        'Invalid upload token',
+        'Upload token is missing file target.'
+      );
+    }
+    if (body.byteLength > MAX_ENCRYPTED_FILE_BYTES) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        413,
+        'file-too-large',
+        'File too large',
+        'File exceeds the 50 MB limit.'
+      );
+    }
+    if (record.expected_size_bytes !== null && body.byteLength !== record.expected_size_bytes) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        400,
+        'size-mismatch',
+        'Upload size mismatch',
+        'Uploaded blob size does not match reserved size.'
+      );
+    }
+
+    const fileMeta = await env.DB.prepare('SELECT id FROM files WHERE id = ? AND vault_id = ?')
+      .bind(fileId, vault.id)
+      .first<{ id: string }>();
+    if (!fileMeta) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'file-not-found',
+        'File record missing',
+        'Reserved file entry was not found.'
+      );
+    }
+
+    const claimed = await env.DB.prepare(
+      'DELETE FROM blob_tokens WHERE token = ? AND used = 0 AND expires_at_ms > ?'
+    )
+      .bind(token, Date.now())
+      .run();
+    if ((claimed.meta.changes ?? 0) === 0) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        403,
+        'invalid-upload-token',
+        'Upload link expired',
+        'This upload URL has already been used or expired.'
+      );
+    }
+
+    await env.VAULT_BUCKET.put(fileBlobKey(vault.id, fileId), body, {
+      httpMetadata: { contentType: 'application/octet-stream' },
+    });
+    await env.DB.prepare('UPDATE files SET size_bytes = ? WHERE id = ? AND vault_id = ?')
+      .bind(body.byteLength, fileId, vault.id)
+      .run();
+
+    return new Response(null, { status: 204, headers });
+  }
+
+  // GET /api/blob/download/:token
+  const blobDownloadMatch = pathname.match(/^\/api\/blob\/download\/([^/]+)$/);
+  if (method === 'GET' && blobDownloadMatch) {
+    if (!(await checkRateLimit(env, `blob-download:${ip}`, 240, 15 * 60 * 1000))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        429,
+        'rate-limited',
+        'Too many requests',
+        'Please wait before downloading more data.'
+      );
+    }
+
+    const token = safeDecodeURIComponent(blobDownloadMatch[1]);
+    const record = await env.DB.prepare(
+      "SELECT * FROM blob_tokens WHERE token = ? AND mode = 'download'"
+    )
+      .bind(token)
+      .first<BlobTokenRow>();
+
+    if (!record || record.expires_at_ms <= Date.now()) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        403,
+        'invalid-download-token',
+        'Download link expired',
+        'This download URL is invalid or expired.'
+      );
+    }
+
+    const vault = await env.DB.prepare('SELECT id, expires_at FROM vaults WHERE id = ?')
+      .bind(record.vault_id)
+      .first<{ id: string; expires_at: string }>();
+    if (!vault || isExpired(vault.expires_at)) {
+      if (vault) await purgeVault(env, vault.id);
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'vault-not-found',
+        'Vault not found',
+        'This vault does not exist or has expired.'
+      );
+    }
+
+    const key =
+      record.kind === 'manifest'
+        ? manifestBlobKey(vault.id)
+        : record.file_id
+          ? fileBlobKey(vault.id, record.file_id)
+          : '';
+    if (!key) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'blob-not-found',
+        'Encrypted blob not found',
+        'The requested encrypted data could not be located.'
+      );
+    }
+
+    const object = await env.VAULT_BUCKET.get(key);
+    if (!object) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'blob-not-found',
+        'Encrypted blob not found',
+        'The requested encrypted data could not be located.'
+      );
+    }
+
+    headers.set('Content-Type', 'application/octet-stream');
+    headers.set('Content-Length', String(object.size));
+    return new Response(object.body, { status: 200, headers });
+  }
+
+  // POST /api/vaults
+  if (method === 'POST' && pathname === '/api/vaults') {
+    if (!(await checkRateLimit(env, `create:${ip}`, 30, 15 * 60 * 1000))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        429,
+        'rate-limited',
+        'Too many requests',
+        'Please wait before creating another vault.'
+      );
+    }
+
+    const bodyRes = await parseJsonBody(request);
+    if (!bodyRes.ok) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        bodyRes.status,
+        bodyRes.status === 413 ? 'payload-too-large' : 'invalid-json',
+        bodyRes.title,
+        bodyRes.detail
+      );
+    }
+
+    const parsed = createVaultRequestSchema.safeParse(bodyRes.data);
+    if (!parsed.success) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        400,
+        'invalid-request',
+        'Invalid vault request',
+        parsed.error.issues[0]?.message ?? 'Request body failed validation.'
+      );
+    }
+
+    if (!(await verifyTurnstileIfConfigured(env, parsed.data.turnstileToken, ip))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        403,
+        'turnstile-failed',
+        'Verification failed',
+        'Bot verification could not be confirmed.'
+      );
+    }
+
+    let vaultId = generateVaultId();
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const collision = await env.DB.prepare('SELECT id FROM vaults WHERE id = ?')
+        .bind(vaultId)
+        .first<{ id: string }>();
+      if (!collision) break;
+      vaultId = generateVaultId();
+    }
+
+    const nowMs = Date.now();
+    const createdAt = new Date(nowMs).toISOString();
+    const expiresAt = new Date(nowMs + parsed.data.ttlDays * DAY_MS).toISOString();
+    const uploadToken = generateOpaqueToken();
+
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO vaults (id, salt, manifest_iv, manifest_version, manifest_ready, edit_token_hash, total_bytes, expires_at, created_at)
+         VALUES (?, ?, ?, 1, 0, ?, 0, ?, ?)`
+      ).bind(
+        vaultId,
+        parsed.data.salt,
+        parsed.data.manifestIv,
+        parsed.data.editTokenHash.toLowerCase(),
+        expiresAt,
+        createdAt
+      ),
+      env.DB.prepare(
+        `INSERT INTO blob_tokens (token, mode, kind, vault_id, manifest_iv, is_initial_manifest, used, expires_at_ms)
+         VALUES (?, 'upload', 'manifest', ?, ?, 1, 0, ?)`
+      ).bind(uploadToken, vaultId, parsed.data.manifestIv, nowMs + TOKEN_TTL_MS),
+    ]);
+
+    return jsonResponse(
+      {
+        vaultId,
+        manifestUploadUrl: `/api/blob/upload/${uploadToken}`,
+        manifestVersion: 1,
+        expiresAt,
+      },
+      201,
+      headers
+    );
+  }
+
+  // POST /api/vaults/:id/access
+  const accessMatch = pathname.match(/^\/api\/vaults\/([^/]+)\/access$/);
+  if (method === 'POST' && accessMatch) {
+    if (!(await checkRateLimit(env, `access:${ip}`, 120, 15 * 60 * 1000))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        429,
+        'rate-limited',
+        'Too many requests',
+        'Please wait before trying to access this vault again.'
+      );
+    }
+
+    const vaultId = safeDecodeURIComponent(accessMatch[1]);
+    if (!VAULT_ID_REGEX.test(vaultId)) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'vault-not-found',
+        'Vault not found',
+        'No vault exists at this address.'
+      );
+    }
+
+    const bodyRes = await parseJsonBody(request);
+    if (!bodyRes.ok) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        bodyRes.status,
+        bodyRes.status === 413 ? 'payload-too-large' : 'invalid-json',
+        bodyRes.title,
+        bodyRes.detail
+      );
+    }
+
+    const parsed = accessVaultRequestSchema.safeParse(bodyRes.data);
+    if (!parsed.success) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        400,
+        'invalid-request',
+        'Invalid request',
+        'Request body failed validation.'
+      );
+    }
+
+    if (!(await verifyTurnstileIfConfigured(env, parsed.data.turnstileToken, ip))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        403,
+        'turnstile-failed',
+        'Verification failed',
+        'Bot verification could not be confirmed.'
+      );
+    }
+
+    const vault = await env.DB.prepare('SELECT * FROM vaults WHERE id = ?')
+      .bind(vaultId)
+      .first<VaultRow>();
+    if (!vault || isExpired(vault.expires_at)) {
+      if (vault) await purgeVault(env, vault.id);
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'vault-not-found',
+        'Vault not found',
+        'This vault does not exist or has expired.'
+      );
+    }
+
+    if (vault.manifest_ready !== 1) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'manifest-unavailable',
+        'Vault incomplete',
+        'This vault has not finished uploading.'
+      );
+    }
+
+    const manifestHead = await env.VAULT_BUCKET.head(manifestBlobKey(vaultId));
+    if (!manifestHead) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'manifest-unavailable',
+        'Vault incomplete',
+        'This vault has not finished uploading.'
+      );
+    }
+
+    const dlToken = generateOpaqueToken();
+    await env.DB.prepare(
+      `INSERT INTO blob_tokens (token, mode, kind, vault_id, used, expires_at_ms)
+       VALUES (?, 'download', 'manifest', ?, 0, ?)`
+    )
+      .bind(dlToken, vaultId, Date.now() + TOKEN_TTL_MS)
+      .run();
+
+    return jsonResponse(
+      {
+        vaultId: vault.id,
+        salt: vault.salt,
+        manifestIv: vault.manifest_iv,
+        manifestVersion: vault.manifest_version,
+        manifestDownloadUrl: `/api/blob/download/${dlToken}`,
+        totalBytes: vault.total_bytes,
+        expiresAt: vault.expires_at,
+        createdAt: vault.created_at,
+      },
+      200,
+      headers
+    );
+  }
+
+  // POST /api/vaults/:id/files/presign
+  const presignMatch = pathname.match(/^\/api\/vaults\/([^/]+)\/files\/presign$/);
+  if (method === 'POST' && presignMatch) {
+    if (!(await checkRateLimit(env, `presign:${ip}`, 120, 15 * 60 * 1000))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        429,
+        'rate-limited',
+        'Too many requests',
+        'Please wait before uploading more files.'
+      );
+    }
+
+    const vaultId = safeDecodeURIComponent(presignMatch[1]);
+    if (!VAULT_ID_REGEX.test(vaultId)) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'vault-not-found',
+        'Vault not found',
+        'Vault does not exist.'
+      );
+    }
+
+    const vault = await env.DB.prepare('SELECT * FROM vaults WHERE id = ?')
+      .bind(vaultId)
+      .first<VaultRow>();
+    if (!vault || isExpired(vault.expires_at)) {
+      if (vault) await purgeVault(env, vault.id);
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'vault-not-found',
+        'Vault not found',
+        'This vault does not exist or has expired.'
+      );
+    }
+
+    if (!(await verifyEditToken(request.headers.get('X-Edit-Token'), vault.edit_token_hash))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        403,
+        'forbidden',
+        'Unauthorized edit token',
+        'Valid vault authorization is required to upload files.'
+      );
+    }
+
+    const bodyRes = await parseJsonBody(request);
+    if (!bodyRes.ok) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        bodyRes.status,
+        bodyRes.status === 413 ? 'payload-too-large' : 'invalid-json',
+        bodyRes.title,
+        bodyRes.detail
+      );
+    }
+
+    const parsed = presignFileRequestSchema.safeParse(bodyRes.data);
+    if (!parsed.success) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        400,
+        'invalid-request',
+        'Invalid file upload request',
+        parsed.error.issues[0]?.message ?? 'Request failed validation.'
+      );
+    }
+
+    const existingFile = await env.DB.prepare(
+      'SELECT id, status FROM files WHERE id = ? AND vault_id = ?'
+    )
+      .bind(parsed.data.fileId, vaultId)
+      .first<{ id: string; status: string }>();
+    if (existingFile && existingFile.status === 'committed') {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        409,
+        'file-exists',
+        'File ID already exists',
+        'Use a new file identifier when uploading or replacing a file.'
+      );
+    }
+
+    const committedSum = await env.DB.prepare(
+      "SELECT COALESCE(SUM(size_bytes), 0) AS total FROM files WHERE vault_id = ? AND status = 'committed' AND id != ?"
+    )
+      .bind(vaultId, parsed.data.fileId)
+      .first<{ total: number }>();
+    const projectedBytes = (committedSum?.total ?? 0) + parsed.data.sizeBytes;
+    if (projectedBytes > MAX_VAULT_BYTES) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        413,
+        'quota-exceeded',
+        'Vault storage limit reached',
+        'Uploading this file would exceed the 250 MB vault storage limit.'
+      );
+    }
+
+    const uploadToken = generateOpaqueToken();
+    const nowMs = Date.now();
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO files (id, vault_id, size_bytes, status, created_at)
+         VALUES (?, ?, ?, 'pending', ?)
+         ON CONFLICT(id) DO UPDATE SET size_bytes = excluded.size_bytes, status = 'pending', created_at = excluded.created_at
+         WHERE files.vault_id = excluded.vault_id AND files.status != 'committed'`
+      ).bind(parsed.data.fileId, vaultId, parsed.data.sizeBytes, new Date(nowMs).toISOString()),
+      env.DB.prepare(
+        `INSERT INTO blob_tokens (token, mode, kind, vault_id, file_id, expected_size_bytes, used, expires_at_ms)
+         VALUES (?, 'upload', 'file', ?, ?, ?, 0, ?)`
+      ).bind(uploadToken, vaultId, parsed.data.fileId, parsed.data.sizeBytes, nowMs + TOKEN_TTL_MS),
+    ]);
+
+    return jsonResponse(
+      {
+        fileId: parsed.data.fileId,
+        uploadUrl: `/api/blob/upload/${uploadToken}`,
+        maxBytes: MAX_ENCRYPTED_FILE_BYTES,
+      },
+      201,
+      headers
+    );
+  }
+
+  // PUT /api/vaults/:id/manifest
+  const manifestMatch = pathname.match(/^\/api\/vaults\/([^/]+)\/manifest$/);
+  if (method === 'PUT' && manifestMatch) {
+    if (!(await checkRateLimit(env, `manifest:${ip}`, 120, 15 * 60 * 1000))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        429,
+        'rate-limited',
+        'Too many requests',
+        'Please wait before updating the manifest again.'
+      );
+    }
+
+    const vaultId = safeDecodeURIComponent(manifestMatch[1]);
+    if (!VAULT_ID_REGEX.test(vaultId)) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'vault-not-found',
+        'Vault not found',
+        'Vault does not exist.'
+      );
+    }
+
+    const vault = await env.DB.prepare('SELECT * FROM vaults WHERE id = ?')
+      .bind(vaultId)
+      .first<VaultRow>();
+    if (!vault || isExpired(vault.expires_at)) {
+      if (vault) await purgeVault(env, vault.id);
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'vault-not-found',
+        'Vault not found',
+        'This vault does not exist or has expired.'
+      );
+    }
+
+    if (!(await verifyEditToken(request.headers.get('X-Edit-Token'), vault.edit_token_hash))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        403,
+        'forbidden',
+        'Unauthorized edit token',
+        'Valid vault authorization is required to update the manifest.'
+      );
+    }
+
+    const bodyRes = await parseJsonBody(request);
+    if (!bodyRes.ok) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        bodyRes.status,
+        bodyRes.status === 413 ? 'payload-too-large' : 'invalid-json',
+        bodyRes.title,
+        bodyRes.detail
+      );
+    }
+
+    const parsed = commitManifestRequestSchema.safeParse(bodyRes.data);
+    if (!parsed.success) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        400,
+        'invalid-request',
+        'Invalid manifest update',
+        parsed.error.issues[0]?.message ?? 'Request failed validation.'
+      );
+    }
+
+    if (vault.manifest_version !== parsed.data.expectedVersion) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        409,
+        'version-conflict',
+        'Vault was modified elsewhere',
+        'Reload the vault to fetch the latest file list before saving changes.'
+      );
+    }
+
+    const fileRows =
+      (
+        await env.DB.prepare('SELECT * FROM files WHERE vault_id = ?')
+          .bind(vaultId)
+          .all<FileRow>()
+      ).results ?? [];
+
+    const removedSet = new Set(parsed.data.removedFileIds);
+    const committedSet = new Set(parsed.data.committedFileIds);
+
+    let projectedTotal = 0;
+    for (const row of fileRows) {
+      if (removedSet.has(row.id)) continue;
+      if (row.status === 'committed') {
+        projectedTotal += row.size_bytes;
+      } else if (committedSet.has(row.id)) {
+        const head = await env.VAULT_BUCKET.head(fileBlobKey(vaultId, row.id));
+        if (head) projectedTotal += row.size_bytes;
+      }
+    }
+
+    if (projectedTotal > MAX_VAULT_BYTES) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        413,
+        'quota-exceeded',
+        'Vault storage limit reached',
+        'Total encrypted size exceeds the 250 MB limit.'
+      );
+    }
+
+    const uploadToken = generateOpaqueToken();
+    await env.DB.prepare(
+      `INSERT INTO blob_tokens (token, mode, kind, vault_id, manifest_iv, base_version, committed_file_ids, removed_file_ids, is_initial_manifest, used, expires_at_ms)
+       VALUES (?, 'upload', 'manifest', ?, ?, ?, ?, ?, 0, 0, ?)`
+    )
+      .bind(
+        uploadToken,
+        vaultId,
+        parsed.data.manifestIv,
+        parsed.data.expectedVersion,
+        JSON.stringify(parsed.data.committedFileIds),
+        JSON.stringify(parsed.data.removedFileIds),
+        Date.now() + TOKEN_TTL_MS
+      )
+      .run();
+
+    return jsonResponse(
+      {
+        manifestUploadUrl: `/api/blob/upload/${uploadToken}`,
+        manifestVersion: vault.manifest_version + 1,
+        totalBytes: projectedTotal,
+      },
+      200,
+      headers
+    );
+  }
+
+  // GET /api/vaults/:id/files/:fileId
+  const fileMatch = pathname.match(/^\/api\/vaults\/([^/]+)\/files\/([^/]+)$/);
+  if (method === 'GET' && fileMatch) {
+    if (!(await checkRateLimit(env, `file-dl:${ip}`, 240, 15 * 60 * 1000))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        429,
+        'rate-limited',
+        'Too many requests',
+        'Please wait before requesting more downloads.'
+      );
+    }
+
+    const vaultId = safeDecodeURIComponent(fileMatch[1]);
+    const fileId = safeDecodeURIComponent(fileMatch[2]);
+    if (!VAULT_ID_REGEX.test(vaultId) || !FILE_ID_REGEX.test(fileId)) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'file-not-found',
+        'File not found',
+        'The requested encrypted file was not found.'
+      );
+    }
+
+    const vault = await env.DB.prepare('SELECT id, expires_at FROM vaults WHERE id = ?')
+      .bind(vaultId)
+      .first<{ id: string; expires_at: string }>();
+    if (!vault || isExpired(vault.expires_at)) {
+      if (vault) await purgeVault(env, vault.id);
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'vault-not-found',
+        'Vault not found',
+        'This vault does not exist or has expired.'
+      );
+    }
+
+    const meta = await env.DB.prepare(
+      "SELECT id, size_bytes FROM files WHERE id = ? AND vault_id = ? AND status = 'committed'"
+    )
+      .bind(fileId, vaultId)
+      .first<{ id: string; size_bytes: number }>();
+    if (!meta) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'file-not-found',
+        'File not found',
+        'The requested encrypted file was not found.'
+      );
+    }
+
+    const head = await env.VAULT_BUCKET.head(fileBlobKey(vaultId, fileId));
+    if (!head) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'file-not-found',
+        'File not found',
+        'The requested encrypted file was not found.'
+      );
+    }
+
+    const dlToken = generateOpaqueToken();
+    await env.DB.prepare(
+      `INSERT INTO blob_tokens (token, mode, kind, vault_id, file_id, used, expires_at_ms)
+       VALUES (?, 'download', 'file', ?, ?, 0, ?)`
+    )
+      .bind(dlToken, vaultId, fileId, Date.now() + TOKEN_TTL_MS)
+      .run();
+
+    return jsonResponse(
+      {
+        fileId: meta.id,
+        downloadUrl: `/api/blob/download/${dlToken}`,
+        sizeBytes: meta.size_bytes,
+      },
+      200,
+      headers
+    );
+  }
+
+  // DELETE /api/vaults/:id/files/:fileId
+  if (method === 'DELETE' && fileMatch) {
+    if (!(await checkRateLimit(env, `file-delete:${ip}`, 60, 15 * 60 * 1000))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        429,
+        'rate-limited',
+        'Too many requests',
+        'Please wait before deleting more files.'
+      );
+    }
+
+    const vaultId = safeDecodeURIComponent(fileMatch[1]);
+    const fileId = safeDecodeURIComponent(fileMatch[2]);
+    if (!VAULT_ID_REGEX.test(vaultId) || !FILE_ID_REGEX.test(fileId)) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'file-not-found',
+        'File not found',
+        'File does not exist.'
+      );
+    }
+
+    const vault = await env.DB.prepare('SELECT * FROM vaults WHERE id = ?')
+      .bind(vaultId)
+      .first<VaultRow>();
+    if (!vault || isExpired(vault.expires_at)) {
+      if (vault) await purgeVault(env, vault.id);
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'vault-not-found',
+        'Vault not found',
+        'This vault does not exist or has expired.'
+      );
+    }
+
+    if (!(await verifyEditToken(request.headers.get('X-Edit-Token'), vault.edit_token_hash))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        403,
+        'forbidden',
+        'Unauthorized edit token',
+        'Valid vault authorization is required to delete files.'
+      );
+    }
+
+    const rawExpected = url.searchParams.get('expectedVersion');
+    const expectedVersion = rawExpected && /^\d+$/.test(rawExpected) ? Number(rawExpected) : NaN;
+    if (!Number.isInteger(expectedVersion) || expectedVersion < 1) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        400,
+        'invalid-request',
+        'Missing expectedVersion',
+        'Provide expectedVersion to safely delete a file with optimistic locking.'
+      );
+    }
+    if (vault.manifest_version !== expectedVersion) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        409,
+        'version-conflict',
+        'Vault was modified elsewhere',
+        'Reload the vault to fetch the latest file list before deleting files.'
+      );
+    }
+
+    const existing = await env.DB.prepare('SELECT id FROM files WHERE id = ? AND vault_id = ?')
+      .bind(fileId, vaultId)
+      .first<{ id: string }>();
+    if (!existing) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'file-not-found',
+        'File not found',
+        'File does not exist.'
+      );
+    }
+
+    const bumped = await env.DB.prepare(
+      'UPDATE vaults SET manifest_version = manifest_version + 1 WHERE id = ? AND manifest_version = ?'
+    )
+      .bind(vaultId, expectedVersion)
+      .run();
+    if ((bumped.meta.changes ?? 0) === 0) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        409,
+        'version-conflict',
+        'Vault was modified elsewhere',
+        'Reload the vault to fetch the latest file list before deleting files.'
+      );
+    }
+
+    await env.VAULT_BUCKET.delete(fileBlobKey(vaultId, fileId));
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM files WHERE id = ? AND vault_id = ?').bind(fileId, vaultId),
+      env.DB.prepare(
+        "UPDATE vaults SET total_bytes = COALESCE((SELECT SUM(size_bytes) FROM files WHERE vault_id = ? AND status = 'committed'), 0) WHERE id = ?"
+      ).bind(vaultId, vaultId),
+    ]);
+
+    return new Response(null, { status: 204, headers });
+  }
+
+  // POST /api/vaults/:id/report
+  const reportMatch = pathname.match(/^\/api\/vaults\/([^/]+)\/report$/);
+  if (method === 'POST' && reportMatch) {
+    if (!(await checkRateLimit(env, `report:${ip}`, 10, 60 * 60 * 1000))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        429,
+        'rate-limited',
+        'Too many reports',
+        'Please wait before submitting another report.'
+      );
+    }
+
+    const vaultId = safeDecodeURIComponent(reportMatch[1]);
+    const vault = VAULT_ID_REGEX.test(vaultId)
+      ? await env.DB.prepare('SELECT id, expires_at FROM vaults WHERE id = ?')
+          .bind(vaultId)
+          .first<{ id: string; expires_at: string }>()
+      : null;
+    if (!vault || isExpired(vault.expires_at)) {
+      if (vault) await purgeVault(env, vault.id);
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'vault-not-found',
+        'Vault not found',
+        'Vault does not exist.'
+      );
+    }
+
+    const bodyRes = await parseJsonBody(request);
+    if (!bodyRes.ok) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        bodyRes.status,
+        bodyRes.status === 413 ? 'payload-too-large' : 'invalid-json',
+        bodyRes.title,
+        bodyRes.detail
+      );
+    }
+
+    const parsed = reportVaultRequestSchema.safeParse(bodyRes.data);
+    if (!parsed.success) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        400,
+        'invalid-request',
+        'Invalid report',
+        parsed.error.issues[0]?.message ?? 'Report failed validation.'
+      );
+    }
+
+    await env.DB.prepare(
+      'INSERT INTO abuse_reports (id, vault_id, reason, note, created_at) VALUES (?, ?, ?, ?, ?)'
+    )
+      .bind(
+        crypto.randomUUID(),
+        vaultId,
+        parsed.data.reason,
+        parsed.data.note ?? null,
+        new Date().toISOString()
+      )
+      .run();
+
+    return jsonResponse({ ok: true }, 201, headers);
+  }
+
+  // DELETE /api/vaults/:id
+  const vaultMatch = pathname.match(/^\/api\/vaults\/([^/]+)$/);
+  if (method === 'DELETE' && vaultMatch) {
+    if (!(await checkRateLimit(env, `vault-delete:${ip}`, 30, 15 * 60 * 1000))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        429,
+        'rate-limited',
+        'Too many requests',
+        'Please wait before deleting another vault.'
+      );
+    }
+
+    const vaultId = safeDecodeURIComponent(vaultMatch[1]);
+    if (!VAULT_ID_REGEX.test(vaultId)) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'vault-not-found',
+        'Vault not found',
+        'Vault does not exist.'
+      );
+    }
+
+    const vault = await env.DB.prepare('SELECT id, edit_token_hash FROM vaults WHERE id = ?')
+      .bind(vaultId)
+      .first<{ id: string; edit_token_hash: string }>();
+    if (!vault) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'vault-not-found',
+        'Vault not found',
+        'This vault does not exist or has already been deleted.'
+      );
+    }
+
+    if (!(await verifyEditToken(request.headers.get('X-Edit-Token'), vault.edit_token_hash))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        403,
+        'forbidden',
+        'Unauthorized edit token',
+        'Valid vault authorization is required to delete this vault.'
+      );
+    }
+
+    await purgeVault(env, vaultId);
+    return new Response(null, { status: 204, headers });
+  }
+
+  // DELETE /api/admin/vaults/:id
+  const adminMatch = pathname.match(/^\/api\/admin\/vaults\/([^/]+)$/);
+  if (method === 'DELETE' && adminMatch) {
+    if (!(await checkRateLimit(env, `admin-delete:${ip}`, 10, 15 * 60 * 1000))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        429,
+        'rate-limited',
+        'Too many requests',
+        'Please wait before trying again.'
+      );
+    }
+
+    const configuredKey = env.ADMIN_API_KEY?.trim();
+    if (!configuredKey) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        503,
+        'admin-unconfigured',
+        'Admin endpoint disabled',
+        'ADMIN_API_KEY is not configured on the server.'
+      );
+    }
+
+    const auth = request.headers.get('Authorization') ?? '';
+    const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+    const [expectedHash, providedHash] = await Promise.all([
+      sha256Hex(configuredKey),
+      sha256Hex(token),
+    ]);
+    if (!token || !constantTimeHexEqual(providedHash, expectedHash)) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        401,
+        'unauthorized',
+        'Unauthorized',
+        'Invalid admin credentials.'
+      );
+    }
+
+    const vaultId = safeDecodeURIComponent(adminMatch[1]);
+    if (!VAULT_ID_REGEX.test(vaultId) || !(await purgeVault(env, vaultId))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'vault-not-found',
+        'Vault not found',
+        'Vault does not exist.'
+      );
+    }
+
+    return new Response(null, { status: 204, headers });
+  }
+
+  return problemResponse(
+    request,
+    headers,
+    requestId,
+    404,
+    'not-found',
+    'Endpoint not found',
+    `No API route matches ${method} ${redactPath(pathname)}.`
+  );
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const start = Date.now();
+    const requestId = `req_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    const origin = request.headers.get('Origin');
+    const headers = baseSecurityHeaders(env, requestId, origin);
+
+    try {
+      const response = await handleRequest(request, env, headers, requestId);
+      logRequest(request, response.status, Date.now() - start, requestId);
+      return response;
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          requestId,
+          message: err instanceof Error ? err.message : 'Unexpected worker error',
+          ts: new Date().toISOString(),
+        })
+      );
+      const response = problemResponse(
+        request,
+        headers,
+        requestId,
+        500,
+        'internal-error',
+        'Server error',
+        'An unexpected error occurred.'
+      );
+      logRequest(request, response.status, Date.now() - start, requestId);
+      return response;
+    }
+  },
+
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(
+      runScheduledCleanup(env).then((stats) => {
+        console.log(
+          JSON.stringify({
+            level: 'info',
+            event: 'scheduled_cleanup_complete',
+            ...stats,
+            ts: new Date().toISOString(),
+          })
+        );
+      })
+    );
+  },
+} satisfies ExportedHandler<Env>;

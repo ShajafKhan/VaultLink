@@ -279,7 +279,10 @@ function logRequest(req: Request, status: number, durationMs: number, requestId:
   );
 }
 
-async function createApp(): Promise<express.Express> {
+export async function createApp(options?: {
+  mountStaticOrVite?: boolean;
+  listen?: boolean;
+}): Promise<express.Express> {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -301,6 +304,16 @@ async function createApp(): Promise<express.Express> {
       : "connect-src 'self' ws: wss: https://challenges.cloudflare.com",
   ].join('; ');
 
+  const rawAppUrl = process.env.APP_URL?.trim();
+  let allowedOrigin: string | null = null;
+  if (rawAppUrl) {
+    try {
+      allowedOrigin = new URL(rawAppUrl).origin;
+    } catch {
+      allowedOrigin = null;
+    }
+  }
+
   // Security headers (same-origin framing allowed for inline PDF preview)
   app.use((req: Request, res: Response, next: NextFunction) => {
     const requestId = `req_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
@@ -315,8 +328,32 @@ async function createApp(): Promise<express.Express> {
     if (isProd) {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
+
+    const isApiOrHealth = req.path.startsWith('/api/') || req.path === '/health';
+    if (isApiOrHealth) {
+      res.setHeader('Cache-Control', 'no-store');
+    }
+
+    if (req.path.startsWith('/api/') && allowedOrigin) {
+      const origin = req.headers.origin;
+      if (origin && origin === allowedOrigin) {
+        res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Edit-Token, Authorization');
+        res.setHeader('Access-Control-Max-Age', '600');
+        if (req.method === 'OPTIONS') {
+          res.status(204).end();
+          return;
+        }
+      } else if (origin && req.method === 'OPTIONS') {
+        res.status(403).end();
+        return;
+      }
+    }
+
     res.on('finish', () => {
-      if (req.path.startsWith('/api/') || req.path === '/health') {
+      if (isApiOrHealth) {
         logRequest(req, res.statusCode, Date.now() - start, requestId);
       }
     });
@@ -996,7 +1033,9 @@ async function createApp(): Promise<express.Express> {
     }
 
     const vaultId = String(req.params.id ?? '');
-    if (!VAULT_ID_REGEX.test(vaultId) || !vaults.has(vaultId)) {
+    const vault = VAULT_ID_REGEX.test(vaultId) ? vaults.get(vaultId) : undefined;
+    if (!vault || isExpired(vault.expiresAt)) {
+      if (vault) purgeVault(vaultId);
       sendProblem(req, res, 404, 'vault-not-found', 'Vault not found', 'Vault does not exist.');
       return;
     }
@@ -1075,44 +1114,61 @@ async function createApp(): Promise<express.Express> {
       sendProblem(req, res, 400, 'invalid-json', 'Invalid JSON', 'Request body must be valid JSON.');
       return;
     }
-    console.error(JSON.stringify({ level: 'error', message: err.message, ts: new Date().toISOString() }));
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        requestId: res.locals.requestId ?? null,
+        message: err.message,
+        ts: new Date().toISOString(),
+      })
+    );
     sendProblem(req, res, 500, 'internal-error', 'Server error', 'An unexpected error occurred.');
   });
 
-  if (isProd) {
-    const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
-  } else {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true, allowedHosts: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-    app.use('*', async (req: Request, res: Response, next: NextFunction) => {
-      try {
-        const indexPath = path.resolve(process.cwd(), 'index.html');
-        const template = fs.readFileSync(indexPath, 'utf-8');
-        const html = await vite.transformIndexHtml(req.originalUrl, template);
-        res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
-      } catch (e) {
-        vite.ssrFixStacktrace(e as Error);
-        next(e);
-      }
-    });
+  if (options?.mountStaticOrVite !== false) {
+    if (isProd) {
+      const distDir = path.resolve(process.cwd(), 'dist');
+      app.use(express.static(distDir));
+      app.get('*', (_req: Request, res: Response) => {
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    } else {
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        server: { middlewareMode: true, allowedHosts: true },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
+      app.use('*', async (req: Request, res: Response, next: NextFunction) => {
+        try {
+          const indexPath = path.resolve(process.cwd(), 'index.html');
+          const template = fs.readFileSync(indexPath, 'utf-8');
+          const html = await vite.transformIndexHtml(req.originalUrl, template);
+          res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
+        } catch (e) {
+          vite.ssrFixStacktrace(e as Error);
+          next(e);
+        }
+      });
+    }
   }
 
-  app.listen(PORT, HOST, () => {
-    console.log(JSON.stringify({ level: 'info', event: 'server_started', port: PORT, host: HOST }));
-  });
+  if (options?.listen !== false) {
+    app.listen(PORT, HOST, () => {
+      console.log(JSON.stringify({ level: 'info', event: 'server_started', port: PORT, host: HOST }));
+    });
+  }
 
   return app;
 }
 
-createApp().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+const isMainModule =
+  typeof process.argv[1] === 'string' &&
+  path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
+
+if (isMainModule) {
+  createApp().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

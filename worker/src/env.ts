@@ -1,0 +1,9 @@
+export interface Env {
+  DB: D1Database;
+  VAULT_BUCKET: R2Bucket;
+  ENVIRONMENT?: string;
+  APP_URL?: string;
+  ADMIN_API_KEY?: string;
+  TURNSTILE_SECRET_KEY?: string;
+  VITE_TURNSTILE_SITE_KEY?: string;
+}
