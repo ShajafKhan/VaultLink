@@ -25,6 +25,7 @@
     "crons": ["0 3 * * *"]
   },
   "vars": {
-    "ENVIRONMENT": "production"
-  }
+  "ENVIRONMENT": "production",
+  "APP_URL": "https://vaultlink-e9q.pages.dev"
+}
 }
