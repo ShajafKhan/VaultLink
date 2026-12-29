@@ -20,7 +20,7 @@ export function PrivacyPage() {
       <section className="space-y-2 pt-4 border-t" style={{ borderColor: 'var(--border-hairline)' }}>
         <h2 className="text-base font-semibold">Expiration and deletion</h2>
         <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-          Vaults expire automatically after 7, 30, 90, or 360 days. Vault holders can also delete individual files or remove an entire vault immediately.
+          Vaults expire automatically after 24 hours, 7, 30, 90, or 360 days. Vault holders can also delete individual files or remove an entire vault immediately.
         </p>
       </section>
     </article>

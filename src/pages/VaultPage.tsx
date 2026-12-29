@@ -257,23 +257,26 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     };
   }, [vaultId, fetchMeta, lockVault]);
 
-  // Sync URL query params for search and sort
+  // Sync URL query params for search and sort (debounced)
   useEffect(() => {
     if (!manifest) return;
-    const params = new URLSearchParams(window.location.search);
-    if (searchQuery.trim()) {
-      params.set('q', searchQuery.trim());
-    } else {
-      params.delete('q');
-    }
-    if (sortBy !== 'name') {
-      params.set('sort', sortBy);
-    } else {
-      params.delete('sort');
-    }
-    const qs = params.toString();
-    const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}`;
-    window.history.replaceState(null, '', nextUrl);
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams(window.location.search);
+      if (searchQuery.trim()) {
+        params.set('q', searchQuery.trim());
+      } else {
+        params.delete('q');
+      }
+      if (sortBy !== 'name') {
+        params.set('sort', sortBy);
+      } else {
+        params.delete('sort');
+      }
+      const qs = params.toString();
+      const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}`;
+      window.history.replaceState(null, '', nextUrl);
+    }, 180);
+    return () => window.clearTimeout(timer);
   }, [searchQuery, sortBy, manifest]);
 
   async function handleDecryptSubmit(e: FormEvent) {

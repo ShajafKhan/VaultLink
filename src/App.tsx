@@ -1,12 +1,25 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FolderLockIcon, MoonIcon, SunIcon } from './components/Icons';
 import { ElasticScrollWrapper } from './components/ui/elastic-scroll-wrapper';
+import { Skeleton } from './components/ui/skeleton';
 import { CreateVaultPage } from './pages/CreateVaultPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { PrivacyPage, TermsPage } from './pages/LegalPages';
-import { NotFoundPage } from './pages/NotFoundPage';
-import { VaultPage } from './pages/VaultPage';
+
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
+);
+const PrivacyPage = lazy(() =>
+  import('./pages/LegalPages').then((m) => ({ default: m.PrivacyPage }))
+);
+const TermsPage = lazy(() =>
+  import('./pages/LegalPages').then((m) => ({ default: m.TermsPage }))
+);
+const NotFoundPage = lazy(() =>
+  import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage }))
+);
+const VaultPage = lazy(() =>
+  import('./pages/VaultPage').then((m) => ({ default: m.VaultPage }))
+);
 
 type Theme = 'dark' | 'light';
 
@@ -54,16 +67,57 @@ function matchRoute(pathname: string):
   return { page: 'notfound' };
 }
 
+function setMetaTag(selector: string, attribute: string, value: string) {
+  const el = document.querySelector<HTMLElement>(selector);
+  if (el) {
+    el.setAttribute(attribute, value);
+  }
+}
+
 function updateHeadMeta(route: ReturnType<typeof matchRoute>) {
-  const titles: Record<typeof route.page, string> = {
-    new: 'New Vault | VaultLink',
-    vault: 'Vault | VaultLink',
-    dashboard: 'Dashboard | VaultLink',
-    privacy: 'Privacy Policy | VaultLink',
-    terms: 'Terms of Service | VaultLink',
-    notfound: 'Not Found | VaultLink',
+  const meta: Record<typeof route.page, { title: string; description: string; path: string }> = {
+    new: {
+      title: 'New Vault | VaultLink',
+      description:
+        'Create passphrase-encrypted cloud folders directly in your browser. Files, filenames, and metadata are encrypted with AES-256-GCM before upload.',
+      path: '/new',
+    },
+    vault: {
+      title: 'Vault | VaultLink',
+      description: 'Decrypt and manage an end-to-end encrypted VaultLink folder locally in your browser.',
+      path: route.page === 'vault' ? `/v/${encodeURIComponent(route.vaultId)}` : '/new',
+    },
+    dashboard: {
+      title: 'Dashboard | VaultLink',
+      description: 'Manage your VaultLink encrypted folder session and account status.',
+      path: '/dashboard',
+    },
+    privacy: {
+      title: 'Privacy Policy | VaultLink',
+      description: 'How VaultLink handles zero-knowledge client-side encryption, metadata, and expiration.',
+      path: '/privacy',
+    },
+    terms: {
+      title: 'Terms of Service | VaultLink',
+      description: 'Terms of service, storage limits, and abuse reporting policy for VaultLink.',
+      path: '/terms',
+    },
+    notfound: {
+      title: 'Not Found | VaultLink',
+      description: 'The requested page or encrypted vault could not be found.',
+      path: '/new',
+    },
   };
-  document.title = titles[route.page];
+  const entry = meta[route.page];
+  const canonicalUrl = `https://vaultlink-app.pages.dev${entry.path}`;
+  document.title = entry.title;
+  setMetaTag('meta[name="description"]', 'content', entry.description);
+  setMetaTag('meta[property="og:title"]', 'content', entry.title);
+  setMetaTag('meta[property="og:description"]', 'content', entry.description);
+  setMetaTag('meta[property="og:url"]', 'content', canonicalUrl);
+  setMetaTag('meta[name="twitter:title"]', 'content', entry.title);
+  setMetaTag('meta[name="twitter:description"]', 'content', entry.description);
+  setMetaTag('link[rel="canonical"]', 'href', canonicalUrl);
 }
 
 function normalizeDefaultPath(raw: string): string {
@@ -217,12 +271,28 @@ export function App() {
           </header>
 
           <main id="main-content" className="flex-1 w-full max-w-[1040px] mx-auto px-6 py-10 sm:py-14">
-            {route.page === 'new' && <CreateVaultPage onNavigate={navigate} />}
-            {route.page === 'vault' && <VaultPage vaultId={route.vaultId} onNavigate={navigate} />}
-            {route.page === 'dashboard' && <DashboardPage onNavigate={navigate} />}
-            {route.page === 'privacy' && <PrivacyPage />}
-            {route.page === 'terms' && <TermsPage />}
-            {route.page === 'notfound' && <NotFoundPage onNavigate={navigate} />}
+            {route.page === 'new' ? (
+              <CreateVaultPage onNavigate={navigate} />
+            ) : (
+              <Suspense
+                fallback={
+                  <div className="max-w-[520px] space-y-5" aria-busy="true">
+                    <p role="status" className="sr-only">
+                      Loading page...
+                    </p>
+                    <Skeleton className="h-8 w-56" />
+                    <Skeleton className="h-4 w-80 max-w-full" />
+                    <Skeleton className="h-11 w-40" />
+                  </div>
+                }
+              >
+                {route.page === 'vault' && <VaultPage vaultId={route.vaultId} onNavigate={navigate} />}
+                {route.page === 'dashboard' && <DashboardPage onNavigate={navigate} />}
+                {route.page === 'privacy' && <PrivacyPage />}
+                {route.page === 'terms' && <TermsPage />}
+                {route.page === 'notfound' && <NotFoundPage onNavigate={navigate} />}
+              </Suspense>
+            )}
           </main>
 
         <footer

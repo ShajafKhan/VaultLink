@@ -1170,9 +1170,16 @@ export async function createApp(options?: {
   }
 
   if (options?.listen !== false) {
-    app.listen(PORT, HOST, () => {
+    const server = app.listen(PORT, HOST, () => {
       console.log(JSON.stringify({ level: 'info', event: 'server_started', port: PORT, host: HOST }));
     });
+    const shutdown = (signal: string) => {
+      console.log(JSON.stringify({ level: 'info', event: 'server_shutdown', signal }));
+      server.close(() => process.exit(0));
+      setTimeout(() => process.exit(1), 5000).unref();
+    };
+    process.on('SIGTERM', () => shutdown('SIGTERM'));
+    process.on('SIGINT', () => shutdown('SIGINT'));
   }
 
   return app;

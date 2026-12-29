@@ -2,6 +2,8 @@ import { formatBytes, type PreviewKind } from '../crypto/engine';
 import type { ManifestFileEntry } from '../shared/schemas';
 import { DownloadIcon } from './Icons';
 import { Modal } from './Modal';
+import { Button } from './ui/button';
+import { Skeleton } from './ui/skeleton';
 
 export interface ActivePreview {
   entry: ManifestFileEntry;
@@ -38,17 +40,14 @@ export function PreviewModal({
       maxWidthClass="max-w-4xl"
     >
       {loading ? (
-        <div
-          className="w-full radius-token border animate-pulse"
-          style={{
-            aspectRatio: '16 / 9',
-            backgroundColor: 'var(--bg-subtle)',
-            borderColor: 'var(--border-hairline)',
-          }}
-          aria-label="Decrypting preview"
-        />
+        <div className="w-full" aria-busy="true">
+          <p role="status" className="sr-only">
+            Decrypting file preview...
+          </p>
+          <Skeleton className="w-full aspect-video" />
+        </div>
       ) : error ? (
-        <div className="py-8 text-center space-y-2">
+        <div className="py-8 text-center space-y-2 handoff-in">
           <p className="text-sm font-medium" style={{ color: 'var(--status-danger)' }}>
             Unable to preview file
           </p>
@@ -57,7 +56,7 @@ export function PreviewModal({
           </p>
         </div>
       ) : preview ? (
-        <div className="space-y-4">
+        <div className="space-y-4 handoff-in">
           {preview.kind === 'image' && preview.objectUrl && (
             <div
               className="w-full flex items-center justify-center overflow-hidden radius-token border p-2"
@@ -136,29 +135,13 @@ export function PreviewModal({
             className="flex items-center justify-end gap-3 pt-4 border-t"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
-            <button
-              type="button"
-              onClick={onClose}
-              className="btn-transition px-4 min-h-[44px] radius-token border text-sm font-medium hover:bg-[var(--bg-subtle)]"
-              style={{
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--text-primary)',
-              }}
-            >
+            <Button variant="outline" onClick={onClose}>
               Close
-            </button>
-            <button
-              type="button"
-              onClick={() => onDownload(preview.entry)}
-              className="btn-transition inline-flex items-center gap-2 px-4 min-h-[44px] radius-token text-sm font-medium"
-              style={{
-                backgroundColor: 'var(--accent-primary)',
-                color: 'var(--accent-fg)',
-              }}
-            >
+            </Button>
+            <Button onClick={() => onDownload(preview.entry)}>
               <DownloadIcon className="w-4 h-4" />
               Download
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}

@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { Button } from './ui/button';
 
 interface Props {
   children: ReactNode;
@@ -27,21 +28,18 @@ export class ErrorBoundary extends Component<Props, State> {
           style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
         >
           <div className="max-w-md space-y-4">
-            <h1 className="text-xl font-semibold">Something went wrong</h1>
+            <h1 className="text-xl font-semibold">This screen stopped responding</h1>
             <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-              An unexpected error interrupted this screen. No passphrases or encryption keys were stored.
+              An unexpected error interrupted this view. No passphrases or encryption keys were stored. Reload or return to create a new vault.
             </p>
-            <button
-              type="button"
-              onClick={() => window.location.assign('/')}
-              className="btn-transition px-4 min-h-[44px] radius-token text-sm font-medium"
-              style={{
-                backgroundColor: 'var(--accent-primary)',
-                color: 'var(--accent-fg)',
-              }}
-            >
-              Return Home
-            </button>
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <Button onClick={() => window.location.assign('/new')}>
+                Return to VaultLink
+              </Button>
+              <Button variant="outline" onClick={() => window.location.reload()}>
+                Reload page
+              </Button>
+            </div>
           </div>
         </div>
       );

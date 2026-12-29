@@ -250,7 +250,17 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
     if (!hasFiles) {
       setFileError('Add at least one file before creating a vault.');
     }
-    if (!validSlug || !validPass || !hasFiles) return;
+    if (!validSlug) {
+      document.getElementById('vault-slug-input')?.focus();
+      return;
+    }
+    if (!validPass) {
+      document.getElementById('vault-passphrase-input')?.focus();
+      return;
+    }
+    if (!hasFiles) {
+      return;
+    }
 
     if (turnstileSiteKey && !turnstileToken) {
       setSubmitError('Complete the bot verification check before creating a vault.');
@@ -534,7 +544,7 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
                   type="button"
                   disabled={busy}
                   onClick={() => setQueuedFiles([])}
-                  className="btn-transition hover:underline min-h-[36px] px-1 disabled:opacity-50"
+                  className="btn-transition hover:underline min-h-[44px] px-2 cursor-pointer disabled:opacity-50"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   Clear all
@@ -626,7 +636,7 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
                   type="button"
                   disabled={busy}
                   onClick={applySuggestedSlug}
-                  className="btn-transition text-xs font-medium hover:underline disabled:opacity-50"
+                  className="btn-transition text-xs font-medium min-h-[44px] px-2 radius-token hover:bg-[var(--bg-subtle)] cursor-pointer disabled:opacity-50"
                   style={{ color: 'var(--accent-primary)' }}
                 >
                   Use folder name
@@ -691,7 +701,7 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
                 type="button"
                 onClick={handleGeneratePassphrase}
                 disabled={busy}
-                className="btn-transition text-xs font-medium min-h-[32px] px-2 radius-token hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                className="btn-transition text-xs font-medium min-h-[44px] px-2 radius-token hover:bg-[var(--bg-subtle)] cursor-pointer disabled:opacity-50"
                 style={{ color: 'var(--accent-primary)' }}
               >
                 Generate strong
@@ -834,40 +844,6 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
           </div>
         </div>
       </form>
-
-      {/* Honest architectural summary below the fold */}
-      <section
-        className="pt-10 border-t grid grid-cols-1 md:grid-cols-3 gap-8 text-sm"
-        style={{ borderColor: 'var(--border-hairline)' }}
-      >
-        <div className="space-y-1.5">
-          <h2 className="font-semibold flex items-center gap-2">
-            <ShieldCheckIcon className="w-4 h-4" />
-            <span>Client-side encryption</span>
-          </h2>
-          <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-            Files, filenames, and MIME types are encrypted using Web Crypto AES-256-GCM before any network request starts.
-          </p>
-        </div>
-        <div className="space-y-1.5">
-          <h2 className="font-semibold flex items-center gap-2">
-            <KeyIcon className="w-4 h-4" />
-            <span>Zero-knowledge keys</span>
-          </h2>
-          <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-            Passphrases are stretched with PBKDF2 (600,000 rounds) and HKDF domain separation. Keys live only in active memory.
-          </p>
-        </div>
-        <div className="space-y-1.5">
-          <h2 className="font-semibold flex items-center gap-2">
-            <ClockIcon className="w-4 h-4" />
-            <span>Automatic expiration</span>
-          </h2>
-          <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-            Choose 24 hours up to 360 days. Once expired, scheduled cleanup removes encrypted objects and metadata permanently.
-          </p>
-        </div>
-      </section>
 
       {createdVault && (
         <VaultCreatedModal

@@ -2,6 +2,7 @@ import { type FormEvent, useState } from 'react';
 import { ApiError, reportVault } from '../api/client';
 import type { ReportReason } from '../shared/schemas';
 import { Modal } from './Modal';
+import { Button } from './ui/button';
 
 interface ReportModalProps {
   open: boolean;
@@ -57,22 +58,12 @@ export function ReportModal({ open, onClose, vaultId }: ReportModalProps) {
       description={`Vault ID: ${vaultId}. Reports are logged without viewing encrypted contents.`}
     >
       {submitted ? (
-        <div className="space-y-4">
+        <div className="space-y-4 handoff-in">
           <p className="text-sm" style={{ color: 'var(--text-primary)' }}>
             Report received. Thank you for helping keep VaultLink safe.
           </p>
           <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={handleClose}
-              className="btn-transition px-4 min-h-[44px] radius-token text-sm font-medium"
-              style={{
-                backgroundColor: 'var(--accent-primary)',
-                color: 'var(--accent-fg)',
-              }}
-            >
-              Done
-            </button>
+            <Button onClick={handleClose}>Done</Button>
           </div>
         </div>
       ) : (
@@ -138,28 +129,12 @@ export function ReportModal({ open, onClose, vaultId }: ReportModalProps) {
             className="flex items-center justify-end gap-3 pt-4 border-t"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
-            <button
-              type="button"
-              onClick={handleClose}
-              className="btn-transition px-4 min-h-[44px] radius-token border text-sm font-medium hover:bg-[var(--bg-subtle)]"
-              style={{
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--text-primary)',
-              }}
-            >
+            <Button variant="outline" onClick={handleClose} disabled={submitting}>
               Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="btn-transition px-4 min-h-[44px] radius-token text-sm font-medium disabled:opacity-60"
-              style={{
-                backgroundColor: 'var(--status-danger)',
-                color: 'var(--danger-fg)',
-              }}
-            >
+            </Button>
+            <Button type="submit" variant="destructive" disabled={submitting}>
               {submitting ? 'Submitting...' : 'Submit Report'}
-            </button>
+            </Button>
           </div>
         </form>
       )}
