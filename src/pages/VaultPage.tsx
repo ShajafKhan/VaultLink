@@ -156,7 +156,14 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     setConflictDetected(false);
     setStatusMessage('');
     setEditingTitle(false);
+    setTitleDraft('');
     setRenamingId(null);
+    setRenameDraft('');
+    setShareOpen(false);
+    setReportOpen(false);
+    setDeleteFileTarget(null);
+    setDeleteVaultOpen(false);
+    replaceTargetIdRef.current = null;
   }, [revokeActiveUrl, revokeAllDownloadUrls]);
 
   // Ensure Object URLs are revoked directly on unmount without calling setState

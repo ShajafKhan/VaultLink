@@ -174,12 +174,11 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
 
     setSubmitError(null);
     const validPass = validatePassphrase(passphrase);
-    if (!validPass) return;
-
-    if (queuedFiles.length === 0) {
+    const hasFiles = queuedFiles.length > 0;
+    if (!hasFiles) {
       setFileError('Add at least one file before creating a vault.');
-      return;
     }
+    if (!validPass || !hasFiles) return;
 
     if (turnstileSiteKey && !turnstileToken) {
       setSubmitError('Complete the bot verification check before creating a vault.');

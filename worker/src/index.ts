@@ -583,7 +583,21 @@ async function handleRequest(
         await env.DB.batch(statements);
 
         if (removedSet.size > 0) {
-          await env.VAULT_BUCKET.delete([...removedSet].map((fId) => fileBlobKey(vault.id, fId)));
+          try {
+            await env.VAULT_BUCKET.delete([...removedSet].map((fId) => fileBlobKey(vault.id, fId)));
+          } catch (err) {
+            console.error(
+              JSON.stringify({
+                level: 'warn',
+                requestId,
+                event: 'r2_removed_blob_delete_failed',
+                vaultId: vault.id,
+                count: removedSet.size,
+                message: err instanceof Error ? err.message : 'R2 delete failed',
+                ts: new Date().toISOString(),
+              })
+            );
+          }
         }
       } else {
         await env.DB.prepare('DELETE FROM blob_tokens WHERE token = ?').bind(token).run();
