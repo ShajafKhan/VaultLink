@@ -6,27 +6,74 @@ export const GCM_TAG_OVERHEAD_BYTES = 16;
 export const MAX_ENCRYPTED_FILE_BYTES = MAX_FILE_BYTES + GCM_TAG_OVERHEAD_BYTES;
 export const MAX_MANIFEST_BYTES = 4 * 1024 * 1024; // 4 MB safety cap
 
-export const ALLOWED_TTL_DAYS = [7, 30, 90, 360] as const;
+export const ALLOWED_TTL_DAYS = [1, 7, 30, 90, 360] as const;
 export type TtlDays = (typeof ALLOWED_TTL_DAYS)[number];
 export const DEFAULT_TTL_DAYS: TtlDays = 30;
 
-export const MIN_PASSPHRASE_LENGTH = 12;
+export function formatTtlLabel(days: TtlDays): string {
+  return days === 1 ? '24 hours' : `${days} days`;
+}
+
+export const MIN_PASSPHRASE_LENGTH = 8;
 export const PBKDF2_ITERATIONS = 600_000;
 export const CANARY_VALUE = 'vaultlink:ok';
 export const HKDF_ENC_INFO = 'vaultlink-enc-v1';
 export const HKDF_EDIT_INFO = 'vaultlink-edit-v1';
 
-export const VAULT_ID_REGEX = /^[A-Za-z0-9_-]{10}$/;
+export const CUSTOM_SLUG_MIN_LENGTH = 6;
+export const CUSTOM_SLUG_MAX_LENGTH = 48;
+export const CUSTOM_SLUG_REGEX = /^[a-z0-9][a-z0-9-]{4,46}[a-z0-9]$/;
+export const RESERVED_VAULT_SLUGS = new Set([
+  'admin',
+  'api',
+  'dashboard',
+  'health',
+  'home',
+  'login',
+  'logout',
+  'new',
+  'privacy',
+  'settings',
+  'terms',
+  'upload',
+  'vault',
+  'vaults',
+]);
+
+export function slugifyFolderName(raw: string): string {
+  const cleaned = raw
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, CUSTOM_SLUG_MAX_LENGTH)
+    .replace(/-+$/g, '');
+  return cleaned;
+}
+
+export const VAULT_ID_REGEX = /^([A-Za-z0-9_-]{10}|[a-z0-9][a-z0-9-]{4,46}[a-z0-9])$/;
 export const FILE_ID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const EDIT_TOKEN_HEX_REGEX = /^[0-9a-f]{64}$/i;
 export const BASE64_16_BYTES_REGEX = /^[A-Za-z0-9+/]{22}==$/;
 export const BASE64_12_BYTES_REGEX = /^[A-Za-z0-9+/]{16}$/;
 
+export const customSlugSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(
+    CUSTOM_SLUG_REGEX,
+    `Custom URL must be ${CUSTOM_SLUG_MIN_LENGTH}-${CUSTOM_SLUG_MAX_LENGTH} lowercase letters, numbers, or hyphens.`
+  )
+  .refine((slug) => !slug.includes('--'), 'Custom URL cannot contain consecutive hyphens.')
+  .refine((slug) => !RESERVED_VAULT_SLUGS.has(slug), 'This custom URL is reserved.');
+
 export const createVaultRequestSchema = z.object({
   salt: z.string().regex(BASE64_16_BYTES_REGEX, 'Salt must be base64-encoded 16 bytes.'),
   manifestIv: z.string().regex(BASE64_12_BYTES_REGEX, 'Manifest IV must be base64-encoded 12 bytes.'),
   editTokenHash: z.string().regex(EDIT_TOKEN_HEX_REGEX, 'Edit token hash must be SHA-256 hex.'),
-  ttlDays: z.union([z.literal(7), z.literal(30), z.literal(90), z.literal(360)]),
+  ttlDays: z.union([z.literal(1), z.literal(7), z.literal(30), z.literal(90), z.literal(360)]),
+  customSlug: customSlugSchema.optional(),
   turnstileToken: z.string().max(4096).optional(),
 });
 

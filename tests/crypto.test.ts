@@ -204,9 +204,10 @@ describe('src/crypto/engine', () => {
     const p1 = generateStrongPassphrase(4);
     const p2 = generateStrongPassphrase(4);
     expect(p1).not.toBe(p2);
-    expect(p1.length).toBeGreaterThanOrEqual(12);
+    expect(p1.length).toBeGreaterThanOrEqual(8);
     expect(evaluatePassphraseStrength('').meetsMin).toBe(false);
-    expect(evaluatePassphraseStrength('short').meetsMin).toBe(false);
+    expect(evaluatePassphraseStrength('1234567').meetsMin).toBe(false);
+    expect(evaluatePassphraseStrength('12345678').meetsMin).toBe(true);
     expect(evaluatePassphraseStrength(p1).meetsMin).toBe(true);
     expect(evaluatePassphraseStrength('aA1!'.repeat(6)).score).toBe(4);
   });

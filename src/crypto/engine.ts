@@ -297,14 +297,14 @@ export function evaluatePassphraseStrength(passphrase: string): PassphraseStreng
   const uniqueChars = new Set(passphrase).size;
   let score = 0;
 
+  if (len >= 8) score += 1;
   if (len >= 12) score += 1;
-  if (len >= 18) score += 1;
-  if (classes >= 3 || (len >= 22 && uniqueChars >= 10)) score += 1;
-  if ((len >= 16 && classes >= 4) || len >= 26) score += 1;
+  if (classes >= 3 || (len >= 18 && uniqueChars >= 9)) score += 1;
+  if ((len >= 14 && classes >= 4) || len >= 22) score += 1;
 
   if (!meetsMin) {
     return {
-      score: len >= 6 ? 1 : 0,
+      score: len >= 4 ? 1 : 0,
       label: `Too short (${len}/${MIN_PASSPHRASE_LENGTH})`,
       meetsMin: false,
     };

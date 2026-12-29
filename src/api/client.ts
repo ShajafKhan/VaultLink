@@ -145,6 +145,7 @@ export async function createVault(payload: {
   manifestIv: string;
   editTokenHash: string;
   ttlDays: TtlDays;
+  customSlug?: string;
   turnstileToken?: string;
 }): Promise<CreateVaultResponse> {
   return requestJson<CreateVaultResponse>('/api/vaults', {

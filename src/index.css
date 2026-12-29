@@ -117,21 +117,145 @@
 }
 
 .btn-transition {
-  transition: transform 150ms ease-out, opacity 150ms ease-out, background-color 150ms ease-out,
-    border-color 150ms ease-out, color 150ms ease-out;
+  transition:
+    transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 140ms ease-out,
+    background-color 140ms ease-out,
+    border-color 140ms ease-out,
+    color 140ms ease-out;
 }
 
 .btn-transition:active:not(:disabled) {
-  transform: translateY(1px);
+  transform: scale(0.975);
 }
 
+/* Modal & disclosure transitions */
 .modal-backdrop {
   animation: fadeIn 150ms ease-out;
 }
 
 .modal-panel {
-  animation: panelIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: panelIn 210ms ease-out;
+  animation: panelIn 280ms linear(0, 0.45 18%, 1.04 42%, 0.99 68%, 1);
   overscroll-behavior: contain;
+}
+
+/* Content handoff when skeleton resolves */
+.handoff-in {
+  animation: handoffFade 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Staggered row/file entrance */
+.list-item-in {
+  animation: itemSlideIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Skeleton shimmer using oklab mixing derived from surface tokens */
+.skeleton-shimmer {
+  background-color: color-mix(in oklab, var(--bg-subtle) 88%, var(--text-primary));
+  position: relative;
+  overflow: hidden;
+}
+
+.skeleton-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in oklab, var(--bg-subtle) 65%, var(--text-primary) 16%),
+    transparent
+  );
+  animation: shimmerSweep 1.35s ease-in-out infinite;
+}
+
+@media (forced-colors: active) {
+  .skeleton-shimmer {
+    forced-color-adjust: none;
+    background-color: GrayText;
+  }
+  .skeleton-shimmer::after {
+    display: none;
+  }
+}
+
+/* Drag and drop micro-animations */
+.dropzone-idle {
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease-out,
+    border-color 180ms ease-out;
+}
+
+.dropzone-idle:hover {
+  border-color: var(--text-muted);
+}
+
+.dropzone-active {
+  transform: scale(1.012);
+  border-color: var(--accent-primary) !important;
+  background-color: color-mix(in oklab, var(--bg-subtle) 86%, var(--accent-primary) 14%) !important;
+}
+
+.dropzone-icon-float {
+  transition: transform 240ms cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+.dropzone-active .dropzone-icon-float {
+  transform: translateY(-5px) scale(1.08);
+}
+
+.dropzone-landed {
+  animation: dropLand 360ms cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+/* Progress button */
+.progress-btn-fill {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.progress-indeterminate {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in oklab, var(--accent-primary) 30%, transparent),
+    transparent
+  );
+  animation: indeterminateSlide 1.2s ease-in-out infinite;
+}
+
+.check-pop {
+  animation: checkPop 240ms cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+/* Hold-to-delete tactile feedback */
+.hold-shaking {
+  animation: holdTremor 140ms linear infinite;
+}
+
+/* Strength bar micro-transition */
+.strength-segment {
+  transition: background-color 200ms ease-out, transform 180ms cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+/* Navigation active indicator */
+.nav-link-active {
+  position: relative;
+}
+
+.nav-link-active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background-color: var(--accent-primary);
+  border-radius: 1px;
+  animation: scaleXIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  transform-origin: center;
 }
 
 @keyframes fadeIn {
@@ -146,7 +270,7 @@
 @keyframes panelIn {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.99);
+    transform: translateY(8px) scale(0.985);
   }
   to {
     opacity: 1;
@@ -154,12 +278,110 @@
   }
 }
 
+@keyframes handoffFade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes itemSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes shimmerSweep {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes dropLand {
+  0% {
+    transform: scale(1.012);
+  }
+  45% {
+    transform: scale(0.99);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes indeterminateSlide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@keyframes checkPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes holdTremor {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-1px);
+  }
+  75% {
+    transform: translateX(1px);
+  }
+}
+
+@keyframes scaleXIn {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .btn-transition,
   .modal-backdrop,
   .modal-panel,
-  .skip-link {
+  .skip-link,
+  .handoff-in,
+  .list-item-in,
+  .dropzone-idle,
+  .dropzone-active,
+  .dropzone-icon-float,
+  .dropzone-landed,
+  .progress-btn-fill,
+  .check-pop,
+  .hold-shaking,
+  .nav-link-active::after {
     animation: none !important;
     transition: none !important;
+  }
+
+  .skeleton-shimmer::after,
+  .progress-indeterminate {
+    animation: none !important;
+    display: none;
   }
 }

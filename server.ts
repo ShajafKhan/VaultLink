@@ -592,9 +592,25 @@ export async function createApp(options?: {
       return;
     }
 
-    let vaultId = generateVaultId();
-    while (vaults.has(vaultId)) {
+    let vaultId: string;
+    if (parsed.data.customSlug) {
+      if (vaults.has(parsed.data.customSlug)) {
+        sendProblem(
+          req,
+          res,
+          409,
+          'slug-unavailable',
+          'Custom URL unavailable',
+          'That custom URL is already in use. Choose another name or leave it blank.'
+        );
+        return;
+      }
+      vaultId = parsed.data.customSlug;
+    } else {
       vaultId = generateVaultId();
+      while (vaults.has(vaultId)) {
+        vaultId = generateVaultId();
+      }
     }
 
     const now = new Date();

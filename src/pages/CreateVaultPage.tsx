@@ -1,4 +1,4 @@
-import { type ChangeEvent, type DragEvent, type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { type ChangeEvent, type DragEvent, type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiError,
   commitManifest,
@@ -22,17 +22,37 @@ import {
 import {
   ALLOWED_TTL_DAYS,
   CANARY_VALUE,
+  CUSTOM_SLUG_MAX_LENGTH,
+  CUSTOM_SLUG_MIN_LENGTH,
+  customSlugSchema,
   DEFAULT_TTL_DAYS,
+  formatTtlLabel,
   GCM_TAG_OVERHEAD_BYTES,
   MAX_FILE_BYTES,
   MAX_VAULT_BYTES,
   MIN_PASSPHRASE_LENGTH,
+  slugifyFolderName,
   type ManifestFileEntry,
   type TtlDays,
 } from '../shared/schemas';
-import { CloseIcon, EyeIcon, EyeOffIcon, UploadIcon } from '../components/Icons';
+import {
+  ClockIcon,
+  CloseIcon,
+  EyeIcon,
+  EyeOffIcon,
+  FileTypeIcon,
+  FolderLockIcon,
+  KeyIcon,
+  LinkIcon,
+  ShieldCheckIcon,
+  UploadIcon,
+} from '../components/Icons';
 import { TurnstileWidget } from '../components/TurnstileWidget';
 import { VaultCreatedModal } from '../components/VaultCreatedModal';
+import { Badge } from '../components/ui/badge';
+import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
+import { ProgressButton } from '../components/ui/progress-button';
 
 interface CreateVaultPageProps {
   onNavigate: (path: string) => void;
@@ -43,25 +63,32 @@ interface QueuedFile {
   file: File;
 }
 
+const DEFAULT_FOLDER_NAME = 'Encrypted Folder';
+
 export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dragDepthRef = useRef(0);
   const [queuedFiles, setQueuedFiles] = useState<QueuedFile[]>([]);
   const [vaultName, setVaultName] = useState('');
+  const [customSlug, setCustomSlug] = useState('');
   const [passphrase, setPassphrase] = useState('');
   const [showPassphrase, setShowPassphrase] = useState(false);
   const [ttlDays, setTtlDays] = useState<TtlDays>(DEFAULT_TTL_DAYS);
   const [dragActive, setDragActive] = useState(false);
+  const [justDropped, setJustDropped] = useState(false);
 
   const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
 
   const [fileError, setFileError] = useState<string | null>(null);
+  const [slugError, setSlugError] = useState<string | null>(null);
   const [passphraseError, setPassphraseError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
+  const [progressPct, setProgressPct] = useState<number | null>(null);
+  const [progressDone, setProgressDone] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const [createdVault, setCreatedVault] = useState<{ vaultId: string; expiresAt: string } | null>(null);
 
@@ -89,8 +116,29 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
     (sum, item) => sum + item.file.size + GCM_TAG_OVERHEAD_BYTES,
     0
   );
+  const storagePercent = Math.min(100, (totalQueuedBytes / MAX_VAULT_BYTES) * 100);
   const remainingBytes = Math.max(0, MAX_VAULT_BYTES - totalQueuedBytes);
   const strength = evaluatePassphraseStrength(passphrase);
+
+  const suggestedSlug = useMemo(() => {
+    const raw = slugifyFolderName(vaultName);
+    if (raw.length >= CUSTOM_SLUG_MIN_LENGTH) return raw;
+    return 'team-docs';
+  }, [vaultName]);
+
+  const previewHost =
+    typeof window !== 'undefined' && window.location.hostname === 'vaultlink-app.pages.dev'
+      ? 'vaultlink-app.pages.dev'
+      : typeof window !== 'undefined'
+        ? window.location.host
+        : 'vaultlink-app.pages.dev';
+
+  const previewUrl = `${previewHost}/v/${customSlug.trim() || suggestedSlug}`;
+
+  function triggerDropFeedback() {
+    setJustDropped(true);
+    window.setTimeout(() => setJustDropped(false), 380);
+  }
 
   function addFiles(incoming: FileList | File[]) {
     const list = Array.from(incoming);
@@ -120,6 +168,7 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
 
     if (accepted.length > 0) {
       setQueuedFiles((prev) => [...prev, ...accepted]);
+      triggerDropFeedback();
     }
     if (rejectedMessages.length === 1) {
       setFileError(rejectedMessages[0]);
@@ -168,17 +217,40 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
     return true;
   }
 
+  function validateSlug(value: string): boolean {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      setSlugError(null);
+      return true;
+    }
+    const parsed = customSlugSchema.safeParse(trimmed);
+    if (!parsed.success) {
+      setSlugError(parsed.error.issues[0]?.message ?? 'Invalid custom URL.');
+      return false;
+    }
+    setSlugError(null);
+    return true;
+  }
+
+  function applySuggestedSlug() {
+    setCustomSlug(suggestedSlug);
+    validateSlug(suggestedSlug);
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
 
     setSubmitError(null);
+    setProgressDone(false);
+
+    const validSlug = validateSlug(customSlug);
     const validPass = validatePassphrase(passphrase);
     const hasFiles = queuedFiles.length > 0;
     if (!hasFiles) {
       setFileError('Add at least one file before creating a vault.');
     }
-    if (!validPass || !hasFiles) return;
+    if (!validSlug || !validPass || !hasFiles) return;
 
     if (turnstileSiteKey && !turnstileToken) {
       setSubmitError('Complete the bot verification check before creating a vault.');
@@ -186,7 +258,8 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
     }
 
     setBusy(true);
-    setStatusMessage('Deriving encryption keys locally...');
+    setProgressPct(8);
+    setStatusMessage('Deriving keys locally...');
 
     let createdVaultId: string | null = null;
     let createdEditTokenHex: string | null = null;
@@ -199,9 +272,10 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
       );
       createdEditTokenHex = editTokenHex;
 
-      const cleanVaultName = vaultName.trim() || 'Encrypted Folder';
+      const cleanVaultName = vaultName.trim() || DEFAULT_FOLDER_NAME;
+      const trimmedSlug = customSlug.trim().toLowerCase();
 
-      // Create initial manifest and register vault
+      setProgressPct(20);
       setStatusMessage('Creating encrypted vault...');
       const initialManifest = {
         version: 1 as const,
@@ -216,23 +290,30 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
         manifestIv: initialEncrypted.ivBase64,
         editTokenHash: editTokenHashHex,
         ttlDays,
+        ...(trimmedSlug ? { customSlug: trimmedSlug } : {}),
         ...(turnstileToken ? { turnstileToken } : {}),
       });
       createdVaultId = created.vaultId;
 
       await uploadEncryptedBlob(created.manifestUploadUrl, initialEncrypted.ciphertext);
+      setProgressPct(30);
 
-      // Encrypt and upload each file blob client-side
       const committedEntries: ManifestFileEntry[] = [];
       const committedFileIds: string[] = [];
+      const fileCount = queuedFiles.length;
 
-      for (let i = 0; i < queuedFiles.length; i++) {
+      for (let i = 0; i < fileCount; i++) {
         const { id, file } = queuedFiles[i];
-        setStatusMessage(`Encrypting file ${i + 1} of ${queuedFiles.length} locally...`);
+        const basePct = 30 + (i / fileCount) * 58;
+        const midPct = 30 + ((i + 0.5) / fileCount) * 58;
+
+        setProgressPct(Math.round(basePct));
+        setStatusMessage(`Encrypting ${i + 1} of ${fileCount}...`);
         const rawBytes = await file.arrayBuffer();
         const encrypted = await encryptBytes(encryptionKey, rawBytes);
 
-        setStatusMessage(`Uploading encrypted file ${i + 1} of ${queuedFiles.length}...`);
+        setProgressPct(Math.round(midPct));
+        setStatusMessage(`Uploading ${i + 1} of ${fileCount}...`);
         const presign = await presignFileUpload(created.vaultId, editTokenHex, {
           fileId: id,
           sizeBytes: encrypted.ciphertext.byteLength,
@@ -250,8 +331,8 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
         committedFileIds.push(id);
       }
 
-      // Encrypt and commit updated manifest with all file metadata
-      setStatusMessage('Finalizing encrypted manifest...');
+      setProgressPct(92);
+      setStatusMessage('Finalizing manifest...');
       const finalManifest = {
         version: 1 as const,
         canary: CANARY_VALUE as typeof CANARY_VALUE,
@@ -266,25 +347,39 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
       });
       await uploadEncryptedBlob(committed.manifestUploadUrl, finalEncrypted.ciphertext);
 
-      setStatusMessage('Vault created.');
+      setProgressPct(100);
+      setProgressDone(true);
+      setStatusMessage('Vault created and ready to share.');
       setQueuedFiles([]);
       setPassphrase('');
       setVaultName('');
+      setCustomSlug('');
       setShowPassphrase(false);
       setCreatedVault({
         vaultId: created.vaultId,
         expiresAt: created.expiresAt,
       });
+
+      window.setTimeout(() => {
+        setProgressDone(false);
+        setProgressPct(null);
+      }, 1800);
     } catch (err) {
       if (createdVaultId && createdEditTokenHex) {
         await deleteVault(createdVaultId, createdEditTokenHex).catch(() => undefined);
       }
+      setProgressPct(null);
+      setProgressDone(false);
       setStatusMessage('');
-      setSubmitError(
-        err instanceof ApiError
-          ? err.message
-          : 'Encryption or upload failed. Please try again.'
-      );
+      if (err instanceof ApiError && err.status === 409) {
+        setSlugError(err.message);
+      } else {
+        setSubmitError(
+          err instanceof ApiError
+            ? err.message
+            : 'Encryption or upload failed. Please try again.'
+        );
+      }
     } finally {
       setBusy(false);
       if (turnstileSiteKey) {
@@ -301,32 +396,61 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
         : 'var(--status-danger)';
 
   return (
-    <div className="max-w-[720px] space-y-10">
-      <section className="space-y-3">
-        <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight">
-          Encrypt a folder before it leaves your browser.
-        </h1>
-        <p className="text-base max-w-[62ch]" style={{ color: 'var(--text-secondary)' }}>
-          Files, filenames, and file types are encrypted locally with AES-256-GCM before upload. Share one link and one passphrase to access them from any browser without signing in.
-        </p>
+    <div className="space-y-14 handoff-in">
+      {/* Compact Upload-First Home Hero */}
+      <section className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+        <div className="space-y-2.5 max-w-[64ch]">
+          <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight">
+            Drop files. Lock them locally. Share one link.
+          </h1>
+          <p className="text-base" style={{ color: 'var(--text-secondary)' }}>
+            Everything is encrypted with AES-256-GCM inside your browser before upload. No account required and zero plaintext leaves your device.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <Badge variant="accent">
+            <ShieldCheckIcon className="w-3.5 h-3.5" />
+            AES-256-GCM
+          </Badge>
+          <Badge>
+            <ClockIcon className="w-3.5 h-3.5" />
+            24h to 360d TTL
+          </Badge>
+        </div>
       </section>
 
-      <form onSubmit={handleSubmit} noValidate className="space-y-8">
-        {/* Files Region */}
-        <section
-          className="pt-8 border-t space-y-4"
-          style={{ borderColor: 'var(--border-hairline)' }}
-        >
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <label className="text-sm font-semibold" htmlFor="vault-file-input">
-              Files
-            </label>
-            <div className="text-xs font-mono-tabular" style={{ color: 'var(--text-secondary)' }}>
-              {formatBytes(totalQueuedBytes)} / {formatBytes(MAX_VAULT_BYTES)}
-              <span className="mx-1.5" aria-hidden="true">
-                ·
-              </span>
-              {formatBytes(remainingBytes)} remaining
+      <form onSubmit={handleSubmit} noValidate className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+        {/* Left Column: Upload Dropzone & Queued Files (Jakob's law) */}
+        <div className="lg:col-span-7 space-y-6">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <label className="text-sm font-semibold flex items-center gap-2" htmlFor="vault-file-input">
+                <FolderLockIcon className="w-4 h-4" />
+                <span>Files to encrypt</span>
+              </label>
+              <div className="text-xs font-mono-tabular" style={{ color: 'var(--text-secondary)' }}>
+                {formatBytes(totalQueuedBytes)} / {formatBytes(MAX_VAULT_BYTES)}
+                <span className="mx-1.5" aria-hidden="true">
+                  ·
+                </span>
+                {formatBytes(remainingBytes)} left
+              </div>
+            </div>
+
+            {/* Thin Storage Capacity Bar */}
+            <div
+              className="h-1.5 w-full radius-token overflow-hidden"
+              style={{ backgroundColor: 'var(--bg-subtle)' }}
+              aria-hidden="true"
+            >
+              <div
+                className="h-full origin-left transition-transform duration-300 ease-out"
+                style={{
+                  backgroundColor:
+                    storagePercent > 90 ? 'var(--status-danger)' : 'var(--accent-primary)',
+                  transform: `scaleX(${storagePercent / 100})`,
+                }}
+              />
             </div>
           </div>
 
@@ -364,20 +488,34 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
                 fileInputRef.current?.click();
               }
             }}
-            aria-label="Select files to encrypt"
-            className="btn-transition cursor-pointer radius-token border border-dashed px-6 py-8 flex flex-col items-start gap-2 min-h-[120px] justify-center"
+            aria-label="Drop files here or click to browse"
+            className={`dropzone-idle cursor-pointer radius-token border-2 border-dashed px-6 py-12 flex flex-col items-center justify-center text-center gap-3 min-h-[210px] ${
+              dragActive ? 'dropzone-active' : ''
+            } ${justDropped ? 'dropzone-landed' : ''}`}
             style={{
-              backgroundColor: dragActive ? 'var(--bg-subtle)' : 'var(--bg-surface)',
-              borderColor: dragActive ? 'var(--accent-primary)' : 'var(--border-hairline)',
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-hairline)',
             }}
           >
-            <div className="flex items-center gap-2.5 text-sm font-medium">
-              <UploadIcon className="w-4 h-4" />
-              <span>Drop files here or click to browse</span>
+            <div
+              className="dropzone-icon-float w-11 h-11 radius-token border flex items-center justify-center"
+              style={{
+                backgroundColor: dragActive ? 'var(--accent-primary)' : 'var(--bg-subtle)',
+                borderColor: dragActive ? 'var(--accent-primary)' : 'var(--border-hairline)',
+                color: dragActive ? 'var(--accent-fg)' : 'var(--text-primary)',
+              }}
+            >
+              <UploadIcon className="w-5 h-5" />
             </div>
-            <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-              Up to 50 MB per file, 250 MB per vault. Documents, images, text, audio, and video supported.
-            </p>
+
+            <div className="space-y-1">
+              <p className="text-sm font-semibold">
+                {dragActive ? 'Release to add files to your vault' : 'Drag and drop files here, or click to browse'}
+              </p>
+              <p className="text-xs max-w-[44ch]" style={{ color: 'var(--text-secondary)' }}>
+                Up to 50 MB per file, 250 MB total. Documents, photos, audio, video, and archives are encrypted before leaving your device.
+              </p>
+            </div>
           </div>
 
           {fileError && (
@@ -387,92 +525,188 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
           )}
 
           {queuedFiles.length > 0 && (
-            <ul
-              className="divide-y border-t border-b"
-              style={{ borderColor: 'var(--border-hairline)' }}
-            >
-              {queuedFiles.map(({ id, file }) => (
-                <li
-                  key={id}
-                  className="flex items-center justify-between gap-4 py-2.5 min-h-[44px]"
-                  style={{ borderColor: 'var(--border-hairline)' }}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-secondary)' }}>
+                <span className="tabular-nums font-medium">
+                  {queuedFiles.length} file{queuedFiles.length === 1 ? '' : 's'} queued
+                </span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setQueuedFiles([])}
+                  className="btn-transition hover:underline min-h-[36px] px-1 disabled:opacity-50"
+                  style={{ color: 'var(--text-muted)' }}
                 >
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm truncate">{file.name}</p>
-                    <p className="text-xs font-mono-tabular" style={{ color: 'var(--text-muted)' }}>
-                      {formatBytes(file.size)}
-                      <span className="mx-1.5" aria-hidden="true">
-                        ·
-                      </span>
-                      {file.type || 'application/octet-stream'}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => removeFile(id)}
-                    aria-label={`Remove ${file.name}`}
-                    disabled={busy}
-                    className="btn-transition flex items-center justify-center min-w-[44px] min-h-[44px] radius-token hover:bg-[var(--bg-subtle)] shrink-0 disabled:opacity-50"
-                    style={{ color: 'var(--text-secondary)' }}
+                  Clear all
+                </button>
+              </div>
+              <ul
+                className="divide-y border-t border-b"
+                style={{ borderColor: 'var(--border-hairline)' }}
+              >
+                {queuedFiles.map(({ id, file }, index) => (
+                  <li
+                    key={id}
+                    className="list-item-in flex items-center justify-between gap-3 py-2.5 min-h-[48px]"
+                    style={{
+                      borderColor: 'var(--border-hairline)',
+                      animationDelay: `${Math.min(index * 30, 180)}ms`,
+                    }}
                   >
-                    <CloseIcon className="w-4 h-4" />
-                  </button>
-                </li>
-              ))}
-            </ul>
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <span
+                        className="w-8 h-8 radius-token border flex items-center justify-center shrink-0"
+                        style={{
+                          backgroundColor: 'var(--bg-subtle)',
+                          borderColor: 'var(--border-hairline)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        <FileTypeIcon mimeType={file.type} filename={file.name} className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium truncate">{file.name}</p>
+                        <p className="text-xs font-mono-tabular" style={{ color: 'var(--text-muted)' }}>
+                          {formatBytes(file.size)}
+                          <span className="mx-1.5" aria-hidden="true">
+                            ·
+                          </span>
+                          {file.type || 'application/octet-stream'}
+                        </p>
+                      </div>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => removeFile(id)}
+                      aria-label={`Remove ${file.name}`}
+                      disabled={busy}
+                    >
+                      <CloseIcon className="w-4 h-4" />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
-        </section>
+        </div>
 
-        {/* Folder Name & Passphrase */}
-        <section
-          className="pt-8 border-t space-y-6"
+        {/* Right Column: Settings, Custom URL, Passphrase, Expiration, Progress Submit */}
+        <div
+          className="lg:col-span-5 space-y-6 lg:border-l lg:pl-10"
           style={{ borderColor: 'var(--border-hairline)' }}
         >
+          {/* Folder Label */}
           <div className="space-y-1.5">
             <label htmlFor="vault-name-input" className="block text-sm font-semibold">
-              Folder label (optional, encrypted)
+              Folder name <span className="font-normal text-xs" style={{ color: 'var(--text-muted)' }}>(optional, encrypted)</span>
             </label>
-            <input
+            <Input
               id="vault-name-input"
-              type="text"
               maxLength={120}
               value={vaultName}
               onChange={(e) => setVaultName(e.target.value)}
-              placeholder="Travel Documents"
+              placeholder={DEFAULT_FOLDER_NAME}
               disabled={busy}
-              className="w-full px-3.5 min-h-[44px] radius-token border text-sm"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--text-primary)',
-              }}
             />
           </div>
 
+          {/* Custom URL Slug */}
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="vault-slug-input" className="text-sm font-semibold flex items-center gap-1.5">
+                <LinkIcon className="w-3.5 h-3.5" />
+                <span>Custom URL</span>
+                <span className="font-normal text-xs" style={{ color: 'var(--text-muted)' }}>
+                  (optional)
+                </span>
+              </label>
+              {vaultName.trim().length > 0 && slugifyFolderName(vaultName).length >= CUSTOM_SLUG_MIN_LENGTH && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={applySuggestedSlug}
+                  className="btn-transition text-xs font-medium hover:underline disabled:opacity-50"
+                  style={{ color: 'var(--accent-primary)' }}
+                >
+                  Use folder name
+                </button>
+              )}
+            </div>
+            <div
+              className="flex items-stretch radius-token border overflow-hidden focus-within:outline-2 focus-within:outline-[var(--accent-primary)] focus-within:outline-offset-1"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: slugError ? 'var(--status-danger)' : 'var(--border-hairline)',
+              }}
+            >
+              <span
+                className="hidden sm:inline-flex items-center px-2.5 text-xs font-mono-tabular border-r shrink-0 select-none"
+                style={{
+                  backgroundColor: 'var(--bg-subtle)',
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                /v/
+              </span>
+              <input
+                id="vault-slug-input"
+                type="text"
+                maxLength={CUSTOM_SLUG_MAX_LENGTH}
+                autoComplete="off"
+                spellCheck={false}
+                value={customSlug}
+                disabled={busy}
+                onChange={(e) => {
+                  const normalized = e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '');
+                  setCustomSlug(normalized);
+                  if (slugError) validateSlug(normalized);
+                }}
+                onBlur={() => validateSlug(customSlug)}
+                placeholder={suggestedSlug}
+                className="font-mono-tabular flex-1 min-w-0 px-3 min-h-[44px] bg-transparent text-sm focus:outline-none"
+                style={{ color: 'var(--text-primary)' }}
+              />
+            </div>
+            {slugError ? (
+              <p className="text-xs" role="alert" style={{ color: 'var(--status-danger)' }}>
+                {slugError}
+              </p>
+            ) : (
+              <p className="text-xs font-mono-tabular truncate" style={{ color: 'var(--text-muted)' }}>
+                {previewUrl}
+              </p>
+            )}
+          </div>
+
+          {/* Passphrase */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <label htmlFor="vault-passphrase-input" className="text-sm font-semibold">
-                Passphrase
+              <label htmlFor="vault-passphrase-input" className="text-sm font-semibold flex items-center gap-1.5">
+                <KeyIcon className="w-3.5 h-3.5" />
+                <span>Passphrase</span>
               </label>
               <button
                 type="button"
                 onClick={handleGeneratePassphrase}
                 disabled={busy}
-                className="btn-transition text-xs font-medium min-h-[44px] px-2.5 radius-token hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                className="btn-transition text-xs font-medium min-h-[32px] px-2 radius-token hover:bg-[var(--bg-subtle)] disabled:opacity-50"
                 style={{ color: 'var(--accent-primary)' }}
               >
-                Generate strong passphrase
+                Generate strong
               </button>
             </div>
 
             <div className="flex items-stretch gap-2">
-              <input
+              <Input
                 id="vault-passphrase-input"
                 type={showPassphrase ? 'text' : 'password'}
                 autoComplete="new-password"
                 spellCheck={false}
                 value={passphrase}
                 disabled={busy}
+                invalid={Boolean(passphraseError)}
                 onChange={(e) => {
                   setPassphrase(e.target.value);
                   if (passphraseError) validatePassphrase(e.target.value);
@@ -481,37 +715,24 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
                   if (passphrase.length > 0) validatePassphrase(passphrase);
                 }}
                 placeholder={`Minimum ${MIN_PASSPHRASE_LENGTH} characters`}
-                className="font-mono-tabular flex-1 min-w-0 px-3.5 min-h-[44px] radius-token border text-sm"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: passphraseError ? 'var(--status-danger)' : 'var(--border-hairline)',
-                  color: 'var(--text-primary)',
-                }}
+                className="font-mono-tabular flex-1 min-w-0"
               />
-              <button
-                type="button"
+              <Button
+                variant="outline"
+                size="icon"
                 onClick={() => setShowPassphrase((v) => !v)}
                 aria-label={showPassphrase ? 'Hide passphrase' : 'Show passphrase'}
-                className="btn-transition flex items-center justify-center min-w-[44px] min-h-[44px] radius-token border shrink-0 hover:bg-[var(--bg-subtle)]"
-                style={{
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-secondary)',
-                }}
               >
-                {showPassphrase ? (
-                  <EyeOffIcon className="w-4 h-4" />
-                ) : (
-                  <EyeIcon className="w-4 h-4" />
-                )}
-              </button>
+                {showPassphrase ? <EyeOffIcon className="w-4 h-4" /> : <EyeIcon className="w-4 h-4" />}
+              </Button>
             </div>
 
-            <div className="flex items-center justify-between gap-4 pt-1">
+            <div className="flex items-center justify-between gap-4 pt-0.5">
               <div className="flex gap-1 flex-1 max-w-[200px]" aria-hidden="true">
                 {[1, 2, 3, 4].map((step) => (
                   <span
                     key={step}
-                    className="h-1 flex-1 radius-token"
+                    className="strength-segment h-1.5 flex-1 radius-token"
                     style={{
                       backgroundColor:
                         strength.score >= step ? strengthColor : 'var(--border-hairline)',
@@ -530,94 +751,123 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
             </div>
 
             {passphraseError ? (
-              <p className="text-sm" role="alert" style={{ color: 'var(--status-danger)' }}>
+              <p className="text-xs" role="alert" style={{ color: 'var(--status-danger)' }}>
                 {passphraseError}
               </p>
             ) : (
-              <p className="text-xs max-w-[60ch]" style={{ color: 'var(--text-muted)' }}>
-                Passphrases are never sent to the server and cannot be reset or recovered if lost.
+              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                Never sent to the server. Lost passphrases cannot be recovered.
               </p>
             )}
           </div>
-        </section>
 
-        {/* Expiration TTL */}
-        <section
-          className="pt-8 border-t space-y-3"
-          style={{ borderColor: 'var(--border-hairline)' }}
-        >
-          <span className="block text-sm font-semibold" id="ttl-label">
-            Expiration
-          </span>
-          <div
-            role="radiogroup"
-            aria-labelledby="ttl-label"
-            className="grid grid-cols-2 sm:grid-cols-4 gap-2"
-          >
-            {ALLOWED_TTL_DAYS.map((days) => {
-              const active = ttlDays === days;
-              return (
-                <button
-                  key={days}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  disabled={busy}
-                  onClick={() => setTtlDays(days)}
-                  className="btn-transition min-h-[44px] px-3 radius-token border text-sm font-medium tabular-nums whitespace-nowrap"
-                  style={{
-                    backgroundColor: active ? 'var(--bg-subtle)' : 'var(--bg-surface)',
-                    borderColor: active ? 'var(--accent-primary)' : 'var(--border-hairline)',
-                    color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
-                  }}
-                >
-                  {days} days
-                </button>
-              );
-            })}
-          </div>
-          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            Encrypted blobs and metadata are removed automatically after the selected period.
-          </p>
-        </section>
-
-        {/* Submit */}
-        <section
-          className="pt-8 border-t space-y-4"
-          style={{ borderColor: 'var(--border-hairline)' }}
-        >
-          {turnstileSiteKey && (
-            <TurnstileWidget
-              siteKey={turnstileSiteKey}
-              onToken={handleTurnstileToken}
-              resetKey={turnstileResetKey}
-            />
-          )}
-
-          {submitError && (
-            <p className="text-sm" role="alert" style={{ color: 'var(--status-danger)' }}>
-              {submitError}
-            </p>
-          )}
-
-          <div className="flex flex-wrap items-center gap-4">
-            <button
-              type="submit"
-              disabled={busy}
-              className="btn-transition px-5 min-h-[44px] radius-token text-sm font-medium whitespace-nowrap disabled:opacity-60"
-              style={{
-                backgroundColor: 'var(--accent-primary)',
-                color: 'var(--accent-fg)',
-              }}
+          {/* Expiration TTL including 24 hours */}
+          <div className="space-y-2.5">
+            <span className="flex items-center gap-1.5 text-sm font-semibold" id="ttl-label">
+              <ClockIcon className="w-3.5 h-3.5" />
+              <span>Expiration</span>
+            </span>
+            <div
+              role="radiogroup"
+              aria-labelledby="ttl-label"
+              className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-3 gap-2"
             >
-              {busy ? 'Encrypting & Uploading...' : 'Encrypt & Create Vault'}
-            </button>
-            <div aria-live="polite" className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+              {ALLOWED_TTL_DAYS.map((days) => {
+                const active = ttlDays === days;
+                return (
+                  <button
+                    key={days}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    disabled={busy}
+                    onClick={() => setTtlDays(days)}
+                    className="btn-transition min-h-[44px] px-2.5 radius-token border text-xs font-medium tabular-nums whitespace-nowrap cursor-pointer"
+                    style={{
+                      backgroundColor: active ? 'var(--bg-subtle)' : 'var(--bg-surface)',
+                      borderColor: active ? 'var(--accent-primary)' : 'var(--border-hairline)',
+                      color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {formatTtlLabel(days)}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              Encrypted blobs and metadata delete automatically after {formatTtlLabel(ttlDays)}.
+            </p>
+          </div>
+
+          {/* Turnstile + Progress Submit */}
+          <div className="pt-2 space-y-3">
+            {turnstileSiteKey && (
+              <TurnstileWidget
+                siteKey={turnstileSiteKey}
+                onToken={handleTurnstileToken}
+                resetKey={turnstileResetKey}
+              />
+            )}
+
+            {submitError && (
+              <p className="text-sm" role="alert" style={{ color: 'var(--status-danger)' }}>
+                {submitError}
+              </p>
+            )}
+
+            <ProgressButton
+              type="submit"
+              busy={busy}
+              busyLabel={statusMessage || 'Encrypting...'}
+              progress={progressPct}
+              done={progressDone}
+              doneLabel="Vault Created"
+              className="w-full"
+            >
+              <FolderLockIcon className="w-4 h-4" />
+              <span>Encrypt &amp; Create Vault</span>
+            </ProgressButton>
+
+            <div aria-live="polite" className="sr-only">
               {statusMessage}
             </div>
           </div>
-        </section>
+        </div>
       </form>
+
+      {/* Honest architectural summary below the fold */}
+      <section
+        className="pt-10 border-t grid grid-cols-1 md:grid-cols-3 gap-8 text-sm"
+        style={{ borderColor: 'var(--border-hairline)' }}
+      >
+        <div className="space-y-1.5">
+          <h2 className="font-semibold flex items-center gap-2">
+            <ShieldCheckIcon className="w-4 h-4" />
+            <span>Client-side encryption</span>
+          </h2>
+          <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            Files, filenames, and MIME types are encrypted using Web Crypto AES-256-GCM before any network request starts.
+          </p>
+        </div>
+        <div className="space-y-1.5">
+          <h2 className="font-semibold flex items-center gap-2">
+            <KeyIcon className="w-4 h-4" />
+            <span>Zero-knowledge keys</span>
+          </h2>
+          <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            Passphrases are stretched with PBKDF2 (600,000 rounds) and HKDF domain separation. Keys live only in active memory.
+          </p>
+        </div>
+        <div className="space-y-1.5">
+          <h2 className="font-semibold flex items-center gap-2">
+            <ClockIcon className="w-4 h-4" />
+            <span>Automatic expiration</span>
+          </h2>
+          <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            Choose 24 hours up to 360 days. Once expired, scheduled cleanup removes encrypted objects and metadata permanently.
+          </p>
+        </div>
+      </section>
 
       {createdVault && (
         <VaultCreatedModal

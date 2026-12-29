@@ -499,4 +499,68 @@ describe('VaultLink API integration', () => {
       404
     );
   });
+
+  it('supports custom URL slugs with 409 conflict handling and 24h expiration', async () => {
+    const salt = generateSaltBase64();
+    const keys = await deriveVaultKeys('eight123', salt);
+    const manifest = {
+      version: 1 as const,
+      canary: CANARY_VALUE as typeof CANARY_VALUE,
+      vaultName: 'Quick Share',
+      files: [],
+    };
+    const enc = await encryptManifest(keys.encryptionKey, manifest);
+    const slug = 'quick-share-24h';
+
+    const beforeCreate = Date.now();
+    const created = await jsonRequest('/api/vaults', {
+      method: 'POST',
+      body: JSON.stringify({
+        salt,
+        manifestIv: enc.ivBase64,
+        editTokenHash: keys.editTokenHashHex,
+        ttlDays: 1,
+        customSlug: slug,
+      }),
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.vaultId).toBe(slug);
+
+    const expiresMs = Date.parse(String(created.body.expiresAt));
+    const hoursUntilExpiry = (expiresMs - beforeCreate) / (1000 * 60 * 60);
+    expect(hoursUntilExpiry).toBeGreaterThan(23.5);
+    expect(hoursUntilExpiry).toBeLessThan(24.5);
+
+    const uploadRes = await fetch(`${baseUrl}${String(created.body.manifestUploadUrl)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: enc.ciphertext,
+    });
+    expect(uploadRes.status).toBe(200);
+
+    // Duplicate custom slug must fail with 409 Conflict
+    const dup = await jsonRequest('/api/vaults', {
+      method: 'POST',
+      body: JSON.stringify({
+        salt,
+        manifestIv: enc.ivBase64,
+        editTokenHash: keys.editTokenHashHex,
+        ttlDays: 1,
+        customSlug: slug,
+      }),
+    });
+    expect(dup.status).toBe(409);
+
+    // Accessing vault by custom slug succeeds
+    const accessed = await jsonRequest(`/api/vaults/${slug}/access`, { method: 'POST' });
+    expect(accessed.status).toBe(200);
+    expect(accessed.body.vaultId).toBe(slug);
+
+    // Cleanup via delete
+    const deleted = await jsonRequest(`/api/vaults/${slug}`, {
+      method: 'DELETE',
+      headers: { 'X-Edit-Token': keys.editTokenHex },
+    });
+    expect(deleted.status).toBe(204);
+  });
 });

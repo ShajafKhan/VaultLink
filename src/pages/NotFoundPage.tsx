@@ -1,10 +1,12 @@
+import { Button } from '../components/ui/button';
+
 interface NotFoundPageProps {
   onNavigate: (path: string) => void;
 }
 
 export function NotFoundPage({ onNavigate }: NotFoundPageProps) {
   return (
-    <div className="max-w-[520px] space-y-4">
+    <div className="max-w-[520px] space-y-4 handoff-in">
       <p className="font-mono-tabular text-xs" style={{ color: 'var(--text-muted)' }}>
         404
       </p>
@@ -13,17 +15,9 @@ export function NotFoundPage({ onNavigate }: NotFoundPageProps) {
         The requested address does not match any active page or vault.
       </p>
       <div className="pt-2">
-        <button
-          type="button"
-          onClick={() => onNavigate('/')}
-          className="btn-transition px-4 min-h-[44px] radius-token text-sm font-medium"
-          style={{
-            backgroundColor: 'var(--accent-primary)',
-            color: 'var(--accent-fg)',
-          }}
-        >
+        <Button onClick={() => onNavigate('/new')}>
           Return to VaultLink
-        </button>
+        </Button>
       </div>
     </div>
   );

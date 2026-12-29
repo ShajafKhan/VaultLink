@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { formatDate } from '../crypto/engine';
-import { CopyIcon } from './Icons';
+import { CheckIcon, CopyIcon, ExternalLinkIcon, LinkIcon } from './Icons';
 import { Modal } from './Modal';
 import { QrCode } from './QrCode';
+import { Button } from './ui/button';
 
 interface VaultCreatedModalProps {
   open: boolean;
@@ -11,6 +12,21 @@ interface VaultCreatedModalProps {
   expiresAt: string;
   title?: string;
   onOpenVault?: () => void;
+}
+
+function formatExpiry(iso: string): string {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return formatDate(iso);
+  const hoursLeft = (ms - Date.now()) / (1000 * 60 * 60);
+  if (hoursLeft > 0 && hoursLeft <= 48) {
+    return new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    }).format(new Date(ms));
+  }
+  return formatDate(iso);
 }
 
 export function VaultCreatedModal({
@@ -44,17 +60,18 @@ export function VaultCreatedModal({
     >
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row items-start sm:items-center gap-6">
-          <div className="shrink-0">
-            <QrCode value={shareUrl} size={136} />
+          <div className="shrink-0 p-2 radius-token border" style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-canvas)' }}>
+            <QrCode value={shareUrl} size={132} />
           </div>
           <div className="space-y-3 min-w-0 flex-1 w-full">
             <div>
               <label
                 htmlFor="vault-share-url-input"
-                className="block text-xs font-medium mb-1.5"
+                className="flex items-center gap-1.5 text-xs font-medium mb-1.5"
                 style={{ color: 'var(--text-secondary)' }}
               >
-                Shareable link
+                <LinkIcon className="w-3.5 h-3.5" />
+                <span>Shareable link</span>
               </label>
               <div className="flex items-stretch gap-2">
                 <input
@@ -70,18 +87,23 @@ export function VaultCreatedModal({
                     color: 'var(--text-primary)',
                   }}
                 />
-                <button
-                  type="button"
+                <Button
+                  variant="outline"
+                  size="sm"
                   onClick={handleCopy}
-                  className="btn-transition inline-flex items-center gap-1.5 px-3.5 min-h-[44px] radius-token border text-xs font-medium whitespace-nowrap shrink-0 hover:bg-[var(--bg-subtle)]"
+                  className="shrink-0"
                   style={{
-                    borderColor: 'var(--border-hairline)',
                     color: copied ? 'var(--status-success)' : 'var(--text-primary)',
+                    borderColor: copied ? 'var(--status-success)' : undefined,
                   }}
                 >
-                  <CopyIcon className="w-3.5 h-3.5" />
+                  {copied ? (
+                    <CheckIcon className="w-3.5 h-3.5 check-pop" />
+                  ) : (
+                    <CopyIcon className="w-3.5 h-3.5" />
+                  )}
                   {copied ? 'Copied' : 'Copy'}
-                </button>
+                </Button>
               </div>
             </div>
 
@@ -90,7 +112,7 @@ export function VaultCreatedModal({
                 ID: <span className="font-mono-tabular">{vaultId}</span>
               </span>
               <span aria-hidden="true">·</span>
-              <span className="tabular-nums">Expires {formatDate(expiresAt)}</span>
+              <span className="tabular-nums">Expires {formatExpiry(expiresAt)}</span>
             </div>
           </div>
         </div>
@@ -99,29 +121,14 @@ export function VaultCreatedModal({
           className="flex flex-wrap items-center justify-end gap-3 pt-4 border-t"
           style={{ borderColor: 'var(--border-hairline)' }}
         >
-          <button
-            type="button"
-            onClick={onClose}
-            className="btn-transition px-4 min-h-[44px] radius-token border text-sm font-medium hover:bg-[var(--bg-subtle)]"
-            style={{
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-primary)',
-            }}
-          >
+          <Button variant="outline" onClick={onClose}>
             Close
-          </button>
+          </Button>
           {onOpenVault && (
-            <button
-              type="button"
-              onClick={onOpenVault}
-              className="btn-transition px-4 min-h-[44px] radius-token text-sm font-medium whitespace-nowrap"
-              style={{
-                backgroundColor: 'var(--accent-primary)',
-                color: 'var(--accent-fg)',
-              }}
-            >
-              Open Vault
-            </button>
+            <Button onClick={onOpenVault}>
+              <span>Open Vault</span>
+              <ExternalLinkIcon className="w-3.5 h-3.5" />
+            </Button>
           )}
         </div>
       </div>

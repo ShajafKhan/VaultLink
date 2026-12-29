@@ -1,4 +1,4 @@
-import { type ChangeEvent, type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ChangeEvent, type DragEvent, type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   accessVault,
   ApiError,
@@ -40,17 +40,26 @@ import {
   DownloadIcon,
   EyeIcon,
   EyeOffIcon,
+  FileTypeIcon,
+  FlagIcon,
+  FolderOpenIcon,
   LockIcon,
   RefreshIcon,
   SearchIcon,
   ShareIcon,
   TrashIcon,
+  UnlockIcon,
   UploadIcon,
 } from '../components/Icons';
 import { type ActivePreview, PreviewModal } from '../components/PreviewModal';
 import { ReportModal } from '../components/ReportModal';
 import { TurnstileWidget } from '../components/TurnstileWidget';
 import { VaultCreatedModal } from '../components/VaultCreatedModal';
+import { Button } from '../components/ui/button';
+import { HoldToDeleteButton } from '../components/ui/hold-to-delete-button';
+import { Input } from '../components/ui/input';
+import { ProgressButton } from '../components/ui/progress-button';
+import { Skeleton } from '../components/ui/skeleton';
 
 interface VaultPageProps {
   vaultId: string;
@@ -115,7 +124,8 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
   const [shareOpen, setShareOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [deleteFileTarget, setDeleteFileTarget] = useState<ManifestFileEntry | null>(null);
-  const [deleteVaultOpen, setDeleteVaultOpen] = useState(false);
+  const workspaceDragDepthRef = useRef(0);
+  const [workspaceDragActive, setWorkspaceDragActive] = useState(false);
 
   const revokeActiveUrl = useCallback(() => {
     if (activeObjectUrlRef.current) {
@@ -448,10 +458,8 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     }
   }
 
-  async function handleAddFiles(e: ChangeEvent<HTMLInputElement>) {
-    if (!e.target.files || !sessionKey || !editTokenHex || !manifest || actionBusy) return;
-    const selected = Array.from(e.target.files);
-    e.target.value = '';
+  async function uploadSelectedFiles(selected: File[]) {
+    if (!sessionKey || !editTokenHex || !manifest || actionBusy) return;
     if (selected.length === 0) return;
 
     const currentBytes = manifest.files.reduce(
@@ -521,6 +529,22 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
       setWorkspaceError(err instanceof ApiError ? err.message : 'Unable to add files.');
     } finally {
       setActionBusy(false);
+    }
+  }
+
+  async function handleAddFiles(e: ChangeEvent<HTMLInputElement>) {
+    if (!e.target.files) return;
+    const selected = Array.from(e.target.files);
+    e.target.value = '';
+    await uploadSelectedFiles(selected);
+  }
+
+  function handleWorkspaceDrop(e: DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    workspaceDragDepthRef.current = 0;
+    setWorkspaceDragActive(false);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      void uploadSelectedFiles(Array.from(e.dataTransfer.files));
     }
   }
 
@@ -634,7 +658,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     try {
       await deleteVault(vaultId, editTokenHex);
       lockVault();
-      onNavigate('/');
+      onNavigate('/new');
     } catch (err) {
       setWorkspaceError(err instanceof ApiError ? err.message : 'Failed to delete vault.');
       setActionBusy(false);
@@ -752,26 +776,22 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     [manifest]
   );
 
-  // Loading skeleton matching layout geometry
+  // Loading skeleton matching layout geometry with shimmer handoff
   if (loadingMeta) {
     return (
-      <div className="max-w-[520px] space-y-6" aria-busy="true" aria-label="Loading vault">
-        <div
-          className="h-8 w-56 radius-token animate-pulse"
-          style={{ backgroundColor: 'var(--bg-subtle)' }}
-        />
-        <div
-          className="h-4 w-72 radius-token animate-pulse"
-          style={{ backgroundColor: 'var(--bg-subtle)' }}
-        />
-        <div
-          className="h-11 w-full radius-token animate-pulse"
-          style={{ backgroundColor: 'var(--bg-subtle)' }}
-        />
-        <div
-          className="h-11 w-36 radius-token animate-pulse"
-          style={{ backgroundColor: 'var(--bg-subtle)' }}
-        />
+      <div className="max-w-[480px] space-y-6" aria-busy="true">
+        <p role="status" className="sr-only">
+          Loading vault metadata...
+        </p>
+        <div className="space-y-2.5">
+          <Skeleton className="h-8 w-64" />
+          <Skeleton className="h-4 w-48" />
+        </div>
+        <div className="space-y-2">
+          <Skeleton className="h-4 w-24" />
+          <Skeleton className="h-11 w-full" />
+        </div>
+        <Skeleton className="h-11 w-40" />
       </div>
     );
   }
@@ -779,7 +799,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
   // Not found / expired state
   if (notFoundError || (!meta && !turnstileSiteKey)) {
     return (
-      <div className="max-w-[560px] space-y-4">
+      <div className="max-w-[560px] space-y-4 handoff-in">
         <h1 className="text-2xl font-semibold">Vault unavailable</h1>
         <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
           {notFoundError ?? 'This vault could not be loaded.'}
@@ -788,17 +808,9 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
           Requested ID: {vaultId}
         </p>
         <div className="pt-2">
-          <button
-            type="button"
-            onClick={() => onNavigate('/')}
-            className="btn-transition px-4 min-h-[44px] radius-token text-sm font-medium"
-            style={{
-              backgroundColor: 'var(--accent-primary)',
-              color: 'var(--accent-fg)',
-            }}
-          >
+          <Button onClick={() => onNavigate('/new')}>
             Create a New Vault
-          </button>
+          </Button>
         </div>
       </div>
     );
@@ -807,9 +819,12 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
   // Screen 3: Decryption Gate
   if (!manifest || !sessionKey || !meta) {
     return (
-      <div className="max-w-[480px] space-y-8">
+      <div className="max-w-[480px] space-y-8 handoff-in">
         <div className="space-y-2">
-          <h1 className="text-2xl sm:text-3xl font-semibold">Open encrypted vault</h1>
+          <h1 className="text-2xl sm:text-3xl font-semibold flex items-center gap-2.5">
+            <LockIcon className="w-6 h-6 shrink-0" />
+            <span>Open encrypted vault</span>
+          </h1>
           <div
             className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
             style={{ color: 'var(--text-secondary)' }}
@@ -830,37 +845,29 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
               Passphrase
             </label>
             <div className="flex items-stretch gap-2">
-              <input
+              <Input
                 id="gate-passphrase"
                 type={showPassphrase ? 'text' : 'password'}
                 autoComplete="current-password"
                 spellCheck={false}
                 value={passphrase}
                 disabled={unlocking}
+                invalid={Boolean(gateError)}
                 onChange={(e) => {
                   setPassphrase(e.target.value);
                   if (gateError) setGateError(null);
                 }}
                 placeholder="Enter vault passphrase"
-                className="font-mono-tabular flex-1 min-w-0 px-3.5 min-h-[44px] radius-token border text-sm"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: gateError ? 'var(--status-danger)' : 'var(--border-hairline)',
-                  color: 'var(--text-primary)',
-                }}
+                className="font-mono-tabular flex-1 min-w-0"
               />
-              <button
-                type="button"
+              <Button
+                variant="outline"
+                size="icon"
                 onClick={() => setShowPassphrase((v) => !v)}
                 aria-label={showPassphrase ? 'Hide passphrase' : 'Show passphrase'}
-                className="btn-transition flex items-center justify-center min-w-[44px] min-h-[44px] radius-token border shrink-0 hover:bg-[var(--bg-subtle)]"
-                style={{
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-secondary)',
-                }}
               >
                 {showPassphrase ? <EyeOffIcon className="w-4 h-4" /> : <EyeIcon className="w-4 h-4" />}
-              </button>
+              </Button>
             </div>
             {gateError && (
               <p className="text-sm pt-1" role="alert" style={{ color: 'var(--status-danger)' }}>
@@ -877,17 +884,15 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
             />
           )}
 
-          <button
+          <ProgressButton
             type="submit"
-            disabled={unlocking}
-            className="btn-transition px-5 min-h-[44px] radius-token text-sm font-medium whitespace-nowrap disabled:opacity-60"
-            style={{
-              backgroundColor: 'var(--accent-primary)',
-              color: 'var(--accent-fg)',
-            }}
+            busy={unlocking}
+            busyLabel="Decrypting locally..."
+            className="w-full sm:w-auto"
           >
-            {unlocking ? 'Decrypting locally...' : 'Decrypt Vault'}
-          </button>
+            <UnlockIcon className="w-4 h-4" />
+            <span>Decrypt Vault</span>
+          </ProgressButton>
         </form>
 
         <div
@@ -898,10 +903,11 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
           <button
             type="button"
             onClick={() => setReportOpen(true)}
-            className="btn-transition hover:underline whitespace-nowrap min-h-[44px]"
+            className="btn-transition inline-flex items-center gap-1.5 hover:underline whitespace-nowrap min-h-[44px]"
             style={{ color: 'var(--text-secondary)' }}
           >
-            Report vault
+            <FlagIcon className="w-3.5 h-3.5" />
+            <span>Report vault</span>
           </button>
         </div>
 
@@ -912,7 +918,41 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
 
   // Screen 4: Decrypted Vault Workspace
   return (
-    <div className="space-y-8">
+    <div
+      className="relative space-y-8 handoff-in"
+      onDragEnter={(e) => {
+        e.preventDefault();
+        workspaceDragDepthRef.current += 1;
+        setWorkspaceDragActive(true);
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+      }}
+      onDragLeave={() => {
+        workspaceDragDepthRef.current = Math.max(0, workspaceDragDepthRef.current - 1);
+        if (workspaceDragDepthRef.current === 0) {
+          setWorkspaceDragActive(false);
+        }
+      }}
+      onDrop={handleWorkspaceDrop}
+    >
+      {workspaceDragActive && (
+        <div
+          className="fixed inset-4 z-40 pointer-events-none radius-token border-2 border-dashed flex flex-col items-center justify-center gap-3 dropzone-active"
+          style={{
+            backgroundColor: 'color-mix(in oklab, var(--bg-canvas) 88%, var(--accent-primary) 12%)',
+            borderColor: 'var(--accent-primary)',
+          }}
+        >
+          <div
+            className="dropzone-icon-float w-12 h-12 radius-token flex items-center justify-center"
+            style={{ backgroundColor: 'var(--accent-primary)', color: 'var(--accent-fg)' }}
+          >
+            <UploadIcon className="w-6 h-6" />
+          </div>
+          <p className="text-base font-semibold">Drop files to encrypt and add to this vault</p>
+        </div>
+      )}
       <input
         ref={addInputRef}
         type="file"
@@ -971,14 +1011,15 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
               </button>
             </div>
           ) : (
-            <h1 className="text-2xl sm:text-3xl font-semibold truncate">
+            <h1 className="text-2xl sm:text-3xl font-semibold truncate flex items-center gap-2.5">
+              <FolderOpenIcon className="w-6 h-6 shrink-0" />
               <button
                 type="button"
                 onClick={() => {
                   setTitleDraft(manifest.vaultName);
                   setEditingTitle(true);
                 }}
-                className="text-left hover:underline focus-visible:outline-2 min-h-[44px] inline-flex items-center"
+                className="text-left hover:underline focus-visible:outline-2 min-h-[44px] inline-flex items-center truncate"
                 title="Click to rename folder"
               >
                 {manifest.vaultName}
@@ -1224,9 +1265,14 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
                         <button
                           type="button"
                           onClick={() => void handlePreview(entry)}
-                          className="text-sm font-medium truncate max-w-full block text-left hover:underline min-h-[44px]"
+                          className="text-sm font-medium inline-flex items-center gap-2.5 truncate max-w-full text-left hover:underline min-h-[44px]"
                         >
-                          {entry.name}
+                          <FileTypeIcon
+                            mimeType={entry.mimeType}
+                            filename={entry.name}
+                            className="w-4 h-4 shrink-0 opacity-75"
+                          />
+                          <span className="truncate">{entry.name}</span>
                         </button>
                       )}
                     </td>
@@ -1317,23 +1363,19 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
         <button
           type="button"
           onClick={() => setReportOpen(true)}
-          className="btn-transition hover:underline min-h-[44px]"
+          className="btn-transition inline-flex items-center gap-1.5 hover:underline min-h-[44px]"
           style={{ color: 'var(--text-muted)' }}
         >
-          Report vault
+          <FlagIcon className="w-3.5 h-3.5" />
+          <span>Report vault</span>
         </button>
-        <button
-          type="button"
-          onClick={() => setDeleteVaultOpen(true)}
-          disabled={actionBusy}
-          className="btn-transition px-3 min-h-[44px] radius-token border text-xs font-medium hover:bg-[var(--bg-subtle)] disabled:opacity-50"
-          style={{
-            borderColor: 'var(--border-hairline)',
-            color: 'var(--status-danger)',
-          }}
-        >
-          Delete Vault Permanently
-        </button>
+        <HoldToDeleteButton
+          size="sm"
+          label="Hold to Delete Vault"
+          holdingLabel="Keep holding..."
+          onConfirm={() => void handleDeleteVaultConfirm()}
+          busy={actionBusy}
+        />
       </section>
 
       <PreviewModal
@@ -1365,17 +1407,6 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
             : ''
         }
         confirmLabel="Delete File"
-        busy={actionBusy}
-        destructive
-      />
-
-      <ConfirmModal
-        open={deleteVaultOpen}
-        onClose={() => setDeleteVaultOpen(false)}
-        onConfirm={() => void handleDeleteVaultConfirm()}
-        title="Delete entire vault"
-        description="All encrypted files and metadata for this vault will be permanently removed."
-        confirmLabel="Delete Vault"
         busy={actionBusy}
         destructive
       />

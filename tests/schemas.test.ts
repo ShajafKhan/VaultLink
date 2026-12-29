@@ -4,10 +4,12 @@ import {
   CANARY_VALUE,
   commitManifestRequestSchema,
   createVaultRequestSchema,
+  formatTtlLabel,
   MAX_ENCRYPTED_FILE_BYTES,
   MAX_FILE_BYTES,
   presignFileRequestSchema,
   reportVaultRequestSchema,
+  slugifyFolderName,
   vaultManifestSchema,
 } from '../src/shared/schemas';
 
@@ -19,7 +21,7 @@ const VALID_VAULT_ID = 'AbCdEf1234';
 
 describe('src/shared/schemas', () => {
   it('validates createVaultRequestSchema boundaries', () => {
-    for (const ttlDays of [7, 30, 90, 360] as const) {
+    for (const ttlDays of [1, 7, 30, 90, 360] as const) {
       expect(
         createVaultRequestSchema.safeParse({
           salt: VALID_SALT,
@@ -29,6 +31,36 @@ describe('src/shared/schemas', () => {
         }).success
       ).toBe(true);
     }
+
+    expect(
+      createVaultRequestSchema.safeParse({
+        salt: VALID_SALT,
+        manifestIv: VALID_IV,
+        editTokenHash: VALID_HASH,
+        ttlDays: 1,
+        customSlug: 'team-docs-2026',
+      }).success
+    ).toBe(true);
+
+    expect(
+      createVaultRequestSchema.safeParse({
+        salt: VALID_SALT,
+        manifestIv: VALID_IV,
+        editTokenHash: VALID_HASH,
+        ttlDays: 1,
+        customSlug: 'dashboard',
+      }).success
+    ).toBe(false);
+
+    expect(
+      createVaultRequestSchema.safeParse({
+        salt: VALID_SALT,
+        manifestIv: VALID_IV,
+        editTokenHash: VALID_HASH,
+        ttlDays: 1,
+        customSlug: 'bad--slug',
+      }).success
+    ).toBe(false);
 
     expect(
       createVaultRequestSchema.safeParse({
@@ -164,5 +196,13 @@ describe('src/shared/schemas', () => {
         createdAt: '2026-12-29T00:00:00.000Z',
       }).success
     ).toBe(false);
+  });
+
+  it('formats TTL labels and slugifies folder names cleanly', () => {
+    expect(formatTtlLabel(1)).toBe('24 hours');
+    expect(formatTtlLabel(7)).toBe('7 days');
+    expect(formatTtlLabel(30)).toBe('30 days');
+    expect(slugifyFolderName('  Travel Documents 2026!  ')).toBe('travel-documents-2026');
+    expect(slugifyFolderName('---My__Folder---')).toBe('my-folder');
   });
 });

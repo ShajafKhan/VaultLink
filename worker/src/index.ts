@@ -822,13 +822,32 @@ async function handleRequest(
       );
     }
 
-    let vaultId = generateVaultId();
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const collision = await env.DB.prepare('SELECT id FROM vaults WHERE id = ?')
-        .bind(vaultId)
+    let vaultId: string;
+    if (parsed.data.customSlug) {
+      const existing = await env.DB.prepare('SELECT id FROM vaults WHERE id = ?')
+        .bind(parsed.data.customSlug)
         .first<{ id: string }>();
-      if (!collision) break;
+      if (existing) {
+        return problemResponse(
+          request,
+          headers,
+          requestId,
+          409,
+          'slug-unavailable',
+          'Custom URL unavailable',
+          'That custom URL is already in use. Choose another name or leave it blank.'
+        );
+      }
+      vaultId = parsed.data.customSlug;
+    } else {
       vaultId = generateVaultId();
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const collision = await env.DB.prepare('SELECT id FROM vaults WHERE id = ?')
+          .bind(vaultId)
+          .first<{ id: string }>();
+        if (!collision) break;
+        vaultId = generateVaultId();
+      }
     }
 
     const nowMs = Date.now();
