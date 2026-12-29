@@ -15,7 +15,7 @@ export function NotFoundPage({ onNavigate }: NotFoundPageProps) {
         The requested address does not match any active page or vault.
       </p>
       <div className="pt-2">
-        <Button onClick={() => onNavigate('/new')}>
+        <Button onClick={() => onNavigate('/')}>
           Return to VaultLink
         </Button>
       </div>

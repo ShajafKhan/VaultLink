@@ -3,8 +3,11 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { FolderLockIcon, MoonIcon, SunIcon } from './components/Icons';
 import { ElasticScrollWrapper } from './components/ui/elastic-scroll-wrapper';
 import { Skeleton } from './components/ui/skeleton';
-import { CreateVaultPage } from './pages/CreateVaultPage';
+import { HomePage } from './pages/HomePage';
 
+const CreateVaultPage = lazy(() =>
+  import('./pages/CreateVaultPage').then((m) => ({ default: m.CreateVaultPage }))
+);
 const DashboardPage = lazy(() =>
   import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
 );
@@ -44,6 +47,7 @@ function applyTheme(theme: Theme) {
 }
 
 function matchRoute(pathname: string):
+  | { page: 'home' }
   | { page: 'new' }
   | { page: 'vault'; vaultId: string }
   | { page: 'dashboard' }
@@ -52,7 +56,8 @@ function matchRoute(pathname: string):
   | { page: 'notfound' } {
   const normalized = pathname.replace(/\/+$/, '') || '/';
   const lower = normalized.toLowerCase();
-  if (lower === '/' || lower === '/new') return { page: 'new' };
+  if (lower === '/') return { page: 'home' };
+  if (lower === '/new') return { page: 'new' };
   if (lower === '/dashboard') return { page: 'dashboard' };
   if (lower === '/privacy') return { page: 'privacy' };
   if (lower === '/terms') return { page: 'terms' };
@@ -76,16 +81,22 @@ function setMetaTag(selector: string, attribute: string, value: string) {
 
 function updateHeadMeta(route: ReturnType<typeof matchRoute>) {
   const meta: Record<typeof route.page, { title: string; description: string; path: string }> = {
+    home: {
+      title: 'VaultLink | Zero-Knowledge Encrypted Folders',
+      description:
+        'Create passphrase-encrypted cloud folders directly in your browser. Files, filenames, and metadata are encrypted with AES-256-GCM before upload.',
+      path: '/',
+    },
     new: {
       title: 'New Vault | VaultLink',
       description:
-        'Create passphrase-encrypted cloud folders directly in your browser. Files, filenames, and metadata are encrypted with AES-256-GCM before upload.',
+        'Upload and encrypt files locally with AES-256-GCM before sending them to a shareable VaultLink folder.',
       path: '/new',
     },
     vault: {
       title: 'Vault | VaultLink',
       description: 'Decrypt and manage an end-to-end encrypted VaultLink folder locally in your browser.',
-      path: route.page === 'vault' ? `/v/${encodeURIComponent(route.vaultId)}` : '/new',
+      path: route.page === 'vault' ? `/v/${encodeURIComponent(route.vaultId)}` : '/',
     },
     dashboard: {
       title: 'Dashboard | VaultLink',
@@ -105,7 +116,7 @@ function updateHeadMeta(route: ReturnType<typeof matchRoute>) {
     notfound: {
       title: 'Not Found | VaultLink',
       description: 'The requested page or encrypted vault could not be found.',
-      path: '/new',
+      path: '/',
     },
   };
   const entry = meta[route.page];
@@ -120,9 +131,9 @@ function updateHeadMeta(route: ReturnType<typeof matchRoute>) {
   setMetaTag('link[rel="canonical"]', 'href', canonicalUrl);
 }
 
-function normalizeDefaultPath(raw: string): string {
+function normalizePath(raw: string): string {
   const trimmed = raw.replace(/\/+$/, '') || '/';
-  if (trimmed === '/' || trimmed.toLowerCase() === '/new') {
+  if (trimmed.toLowerCase() === '/new') {
     return '/new';
   }
   return raw;
@@ -131,7 +142,7 @@ function normalizeDefaultPath(raw: string): string {
 export function App() {
   const [pathname, setPathname] = useState(() => {
     const raw = window.location.pathname;
-    const normalized = normalizeDefaultPath(raw);
+    const normalized = normalizePath(raw);
     if (normalized !== raw) {
       window.history.replaceState(null, '', `${normalized}${window.location.search}${window.location.hash}`);
     }
@@ -144,7 +155,7 @@ export function App() {
   useEffect(() => {
     const onPopState = () => {
       const raw = window.location.pathname;
-      const normalized = normalizeDefaultPath(raw);
+      const normalized = normalizePath(raw);
       if (normalized !== raw) {
         window.history.replaceState(null, '', `${normalized}${window.location.search}${window.location.hash}`);
       }
@@ -159,7 +170,7 @@ export function App() {
   }, [pathname]);
 
   const navigate = useCallback((nextPath: string) => {
-    const target = normalizeDefaultPath(nextPath);
+    const target = normalizePath(nextPath);
     if (window.location.pathname !== target) {
       window.history.pushState(null, '', target);
       setPathname(target);
@@ -192,12 +203,12 @@ export function App() {
               paddingTop: 'env(safe-area-inset-top)',
             }}
           >
-            <div className="max-w-[1040px] mx-auto px-6 h-16 flex items-center justify-between gap-6">
+            <div className="max-w-[1040px] mx-auto px-6 h-16 flex items-center justify-between gap-4 sm:gap-6">
               <a
-                href="/new"
+                href="/"
                 onClick={(e) => {
                   e.preventDefault();
-                  navigate('/new');
+                  navigate('/');
                 }}
                 className="btn-transition inline-flex items-center gap-2 text-base font-semibold tracking-tight whitespace-nowrap shrink-0"
                 style={{ color: 'var(--text-primary)' }}
@@ -216,8 +227,24 @@ export function App() {
 
               <nav
                 aria-label="Primary navigation"
-                className="flex items-center gap-6 text-sm"
+                className="flex items-center gap-4 sm:gap-6 text-sm"
               >
+                <a
+                  href="/"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate('/');
+                  }}
+                  aria-current={route.page === 'home' ? 'page' : undefined}
+                  className={`btn-transition whitespace-nowrap shrink-0 min-h-[44px] inline-flex items-center ${
+                    route.page === 'home' ? 'nav-link-active font-medium' : 'hover:underline'
+                  }`}
+                  style={{
+                    color: route.page === 'home' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  }}
+                >
+                  Home
+                </a>
                 <a
                   href="/new"
                   onClick={(e) => {
@@ -271,8 +298,8 @@ export function App() {
           </header>
 
           <main id="main-content" className="flex-1 w-full max-w-[1040px] mx-auto px-6 py-10 sm:py-14">
-            {route.page === 'new' ? (
-              <CreateVaultPage onNavigate={navigate} />
+            {route.page === 'home' ? (
+              <HomePage onNavigate={navigate} />
             ) : (
               <Suspense
                 fallback={
@@ -286,6 +313,7 @@ export function App() {
                   </div>
                 }
               >
+                {route.page === 'new' && <CreateVaultPage onNavigate={navigate} />}
                 {route.page === 'vault' && <VaultPage vaultId={route.vaultId} onNavigate={navigate} />}
                 {route.page === 'dashboard' && <DashboardPage onNavigate={navigate} />}
                 {route.page === 'privacy' && <PrivacyPage />}

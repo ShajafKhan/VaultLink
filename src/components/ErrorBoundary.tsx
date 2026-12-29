@@ -33,7 +33,7 @@ export class ErrorBoundary extends Component<Props, State> {
               An unexpected error interrupted this view. No passphrases or encryption keys were stored. Reload or return to create a new vault.
             </p>
             <div className="flex flex-wrap items-center gap-3 pt-1">
-              <Button onClick={() => window.location.assign('/new')}>
+              <Button onClick={() => window.location.assign('/')}>
                 Return to VaultLink
               </Button>
               <Button variant="outline" onClick={() => window.location.reload()}>
