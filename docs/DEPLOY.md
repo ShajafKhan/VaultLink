@@ -16,7 +16,7 @@
 - [ ] Optional secrets uploaded via `wrangler secret put`:
   - `TURNSTILE_SECRET_KEY`
   - `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` (if signing R2 URLs via S3 API)
-  - Optional: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET`
+  - Optional Google OAuth: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (and optional `GOOGLE_REDIRECT_URI`, defaults to `<worker-origin>/api/auth/google/callback`)
 - [ ] Frontend build env var `VITE_TURNSTILE_SITE_KEY` configured in Cloudflare Pages project settings
 - [x] `compatibility_date` pinned in `worker/wrangler.jsonc` (`2026-01-01`)
 - [ ] Production `workers_dev = false` (and preview URLs disabled or access-protected) once bound to custom domain so attackers cannot bypass WAF/rate limits

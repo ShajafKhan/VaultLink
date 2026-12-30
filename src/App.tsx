@@ -1,10 +1,12 @@
 import { lazy, type ReactNode, Suspense, useCallback, useEffect, useState } from 'react';
+import { getAuthSession } from './api/client';
 import { shouldInterceptLink } from './components/Breadcrumb';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FolderLockIcon, MoonIcon, SunIcon } from './components/Icons';
 import { ElasticScrollWrapper } from './components/ui/elastic-scroll-wrapper';
 import { Skeleton } from './components/ui/skeleton';
 import { HomePage } from './pages/HomePage';
+import type { AuthUser } from './shared/schemas';
 import {
   type AppRoute,
   buildStructuredData,
@@ -362,11 +364,30 @@ export function App({ initialPath }: AppProps = {}) {
     return normalized;
   });
   const [theme, setTheme] = useState<Theme>('dark');
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
 
   const route = matchRoute(pathname);
 
   useEffect(() => {
     setTheme(readInitialTheme());
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    getAuthSession()
+      .then((res) => {
+        if (active) setUser(res.authenticated ? res.user : null);
+      })
+      .catch(() => {
+        if (active) setUser(null);
+      })
+      .finally(() => {
+        if (active) setAuthChecked(true);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -402,7 +423,13 @@ export function App({ initialPath }: AppProps = {}) {
   }
 
   return (
-    <AppShell route={route} theme={theme} onNavigate={navigate} onToggleTheme={toggleTheme}>
+    <AppShell
+      route={route}
+      theme={theme}
+      isSignedIn={user !== null}
+      onNavigate={navigate}
+      onToggleTheme={toggleTheme}
+    >
       {route.page === 'home' ? (
         <HomePage onNavigate={navigate} />
       ) : (
@@ -420,7 +447,14 @@ export function App({ initialPath }: AppProps = {}) {
         >
           {route.page === 'new' && <CreateVaultPage onNavigate={navigate} />}
           {route.page === 'vault' && <VaultPage vaultId={route.vaultId} onNavigate={navigate} />}
-          {route.page === 'dashboard' && <DashboardPage onNavigate={navigate} />}
+          {route.page === 'dashboard' && (
+            <DashboardPage
+              user={user}
+              authChecked={authChecked}
+              onAuthChange={setUser}
+              onNavigate={navigate}
+            />
+          )}
           {route.page === 'privacy' && <PrivacyPage onNavigate={navigate} />}
           {route.page === 'terms' && <TermsPage onNavigate={navigate} />}
           {route.page === 'notfound' && <NotFoundPage onNavigate={navigate} />}

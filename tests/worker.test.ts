@@ -14,6 +14,7 @@ import worker from '../worker/src/index';
 
 interface VaultRec {
   id: string;
+  owner_user_id: string | null;
   salt: string;
   manifest_iv: string;
   manifest_version: number;
@@ -22,6 +23,19 @@ interface VaultRec {
   total_bytes: number;
   expires_at: string;
   created_at: string;
+}
+
+interface UserRec {
+  id: string;
+  google_sub: string;
+  email: string;
+  created_at: string;
+}
+
+interface SessionRec {
+  id: string;
+  user_id: string;
+  expires_at: string;
 }
 
 interface FileRec {
@@ -48,8 +62,10 @@ interface TokenRec {
   expires_at_ms: number;
 }
 
-function createMockEnv(options?: { failNextManifestPut?: boolean }) {
+function createMockEnv(options?: { failNextManifestPut?: boolean; envOverrides?: Partial<Env> }) {
   const vaults = new Map<string, VaultRec>();
+  const users = new Map<string, UserRec>();
+  const sessions = new Map<string, SessionRec>();
   const files = new Map<string, FileRec>();
   const tokens = new Map<string, TokenRec>();
   const rateLimits = new Map<string, { count: number; reset_at_ms: number }>();
@@ -60,10 +76,75 @@ function createMockEnv(options?: { failNextManifestPut?: boolean }) {
     const normalized = sql.replace(/\s+/g, ' ').trim();
 
     const execRun = (): D1Result => {
+      if (normalized.startsWith('INSERT INTO users')) {
+        const [id, google_sub, email, created_at] = params as string[];
+        users.set(id, { id, google_sub, email, created_at });
+        return { success: true, meta: { changes: 1 } } as D1Result;
+      }
+
+      if (normalized.startsWith('UPDATE users SET email = ? WHERE id = ?')) {
+        const [email, id] = params as string[];
+        const rec = users.get(id);
+        if (rec) {
+          rec.email = email;
+          return { success: true, meta: { changes: 1 } } as D1Result;
+        }
+        return { success: true, meta: { changes: 0 } } as D1Result;
+      }
+
+      if (normalized.startsWith('INSERT INTO sessions')) {
+        const [id, user_id, expires_at] = params as string[];
+        sessions.set(id, { id, user_id, expires_at });
+        return { success: true, meta: { changes: 1 } } as D1Result;
+      }
+
+      if (normalized.startsWith('DELETE FROM sessions WHERE id = ?')) {
+        const [id] = params as string[];
+        return { success: true, meta: { changes: sessions.delete(id) ? 1 : 0 } } as D1Result;
+      }
+
+      if (normalized.startsWith('DELETE FROM vaults WHERE id = ?')) {
+        const [id] = params as string[];
+        return { success: true, meta: { changes: vaults.delete(id) ? 1 : 0 } } as D1Result;
+      }
+
+      if (normalized.startsWith('DELETE FROM blob_tokens WHERE vault_id = ?')) {
+        const [vaultId] = params as string[];
+        let deleted = 0;
+        for (const [key, val] of tokens.entries()) {
+          if (val.vault_id === vaultId) {
+            tokens.delete(key);
+            deleted++;
+          }
+        }
+        return { success: true, meta: { changes: deleted } } as D1Result;
+      }
+
+      if (normalized.startsWith('DELETE FROM files WHERE vault_id = ?')) {
+        const [vaultId] = params as string[];
+        let deleted = 0;
+        for (const [key, val] of files.entries()) {
+          if (val.vault_id === vaultId) {
+            files.delete(key);
+            deleted++;
+          }
+        }
+        return { success: true, meta: { changes: deleted } } as D1Result;
+      }
+
       if (normalized.startsWith('INSERT INTO vaults')) {
-        const [id, salt, manifest_iv, edit_token_hash, expires_at, created_at] = params as string[];
+        const [id, owner_user_id, salt, manifest_iv, edit_token_hash, expires_at, created_at] = params as [
+          string,
+          string | null,
+          string,
+          string,
+          string,
+          string,
+          string,
+        ];
         vaults.set(id, {
           id,
+          owner_user_id: owner_user_id ?? null,
           salt,
           manifest_iv,
           manifest_version: 1,
@@ -223,6 +304,29 @@ function createMockEnv(options?: { failNextManifestPut?: boolean }) {
         existing.count += 1;
         return { count: existing.count } as T;
       }
+      if (normalized.startsWith('SELECT id, email, created_at FROM users WHERE google_sub = ?')) {
+        const [sub] = params as [string];
+        for (const u of users.values()) {
+          if (u.google_sub === sub) {
+            return { id: u.id, email: u.email, created_at: u.created_at } as T;
+          }
+        }
+        return null;
+      }
+      if (normalized.includes('FROM sessions s INNER JOIN users u')) {
+        const [sessionIdHash, nowIso] = params as [string, string];
+        const s = sessions.get(sessionIdHash);
+        if (!s || s.expires_at <= nowIso) return null;
+        const u = users.get(s.user_id);
+        return u ? ({ id: u.id, email: u.email, created_at: u.created_at } as T) : null;
+      }
+      if (normalized.startsWith('SELECT id, owner_user_id, edit_token_hash FROM vaults WHERE id = ?')) {
+        const [id] = params as [string];
+        const rec = vaults.get(id);
+        return rec
+          ? ({ id: rec.id, owner_user_id: rec.owner_user_id, edit_token_hash: rec.edit_token_hash } as T)
+          : null;
+      }
       if (normalized.startsWith('SELECT id FROM vaults WHERE id = ?')) {
         const [id] = params as [string];
         return vaults.has(id) ? ({ id } as T) : null;
@@ -256,6 +360,21 @@ function createMockEnv(options?: { failNextManifestPut?: boolean }) {
     };
 
     const execAll = <T>(): D1Result<T> => {
+      if (normalized.startsWith('SELECT id, total_bytes, manifest_version, manifest_ready, expires_at, created_at FROM vaults WHERE owner_user_id = ?')) {
+        const [ownerId, nowIso] = params as [string, string];
+        const rows = [...vaults.values()]
+          .filter((v) => v.owner_user_id === ownerId && v.expires_at > nowIso)
+          .sort((a, b) => b.created_at.localeCompare(a.created_at))
+          .map((v) => ({
+            id: v.id,
+            total_bytes: v.total_bytes,
+            manifest_version: v.manifest_version,
+            manifest_ready: v.manifest_ready,
+            expires_at: v.expires_at,
+            created_at: v.created_at,
+          }));
+        return { success: true, results: rows as T[], meta: { changes: 0 } } as D1Result<T>;
+      }
       if (normalized.startsWith('SELECT * FROM files WHERE vault_id = ?')) {
         const [vaultId] = params as [string];
         const rows = [...files.values()].filter((f) => f.vault_id === vaultId).map((f) => ({ ...f }));
@@ -321,11 +440,14 @@ function createMockEnv(options?: { failNextManifestPut?: boolean }) {
     VAULT_BUCKET,
     ENVIRONMENT: 'production',
     APP_URL: 'https://vaultlink-app.pages.dev',
+    ...options?.envOverrides,
   };
 
   return {
     env,
     vaults,
+    users,
+    sessions,
     files,
     tokens,
     r2Objects,
@@ -566,5 +688,228 @@ describe('Cloudflare Worker hardening', () => {
     );
     expect(collision.status).toBe(409);
     expect(mock.tokens.size).toBe(tokenCountAfterFirst);
+  });
+
+  it('reports googleOAuthEnabled accurately and returns 503 when OAuth is unconfigured', async () => {
+    const mock = createMockEnv();
+    const cfgRes = await worker.fetch(
+      new Request('https://vaultlink-api.example/api/config'),
+      mock.env
+    );
+    expect(cfgRes.status).toBe(200);
+    const cfg = (await cfgRes.json()) as { googleOAuthEnabled: boolean };
+    expect(cfg.googleOAuthEnabled).toBe(false);
+
+    const startRes = await worker.fetch(
+      new Request('https://vaultlink-api.example/api/auth/google'),
+      mock.env
+    );
+    expect(startRes.status).toBe(503);
+
+    const dashRes = await worker.fetch(
+      new Request('https://vaultlink-api.example/api/dashboard/vaults'),
+      mock.env
+    );
+    expect(dashRes.status).toBe(401);
+  });
+
+  it('completes Google OAuth PKCE flow, links vaults to owner, authorizes owner delete, and logs out', async () => {
+    const mock = createMockEnv({
+      envOverrides: {
+        GOOGLE_CLIENT_ID: 'test-client-id.apps.googleusercontent.com',
+        GOOGLE_CLIENT_SECRET: 'test-client-secret',
+      },
+    });
+
+    const cfgRes = await worker.fetch(
+      new Request('https://vaultlink-api.example/api/config'),
+      mock.env
+    );
+    const cfg = (await cfgRes.json()) as { googleOAuthEnabled: boolean };
+    expect(cfg.googleOAuthEnabled).toBe(true);
+
+    // Start OAuth redirect with PKCE + CSRF state cookie
+    const startRes = await worker.fetch(
+      new Request('https://vaultlink-api.example/api/auth/google', {
+        headers: { 'CF-Connecting-IP': '203.0.113.20' },
+      }),
+      mock.env
+    );
+    expect(startRes.status).toBe(302);
+    const location = startRes.headers.get('Location')!;
+    const authUrl = new URL(location);
+    expect(authUrl.origin).toBe('https://accounts.google.com');
+    expect(authUrl.searchParams.get('code_challenge_method')).toBe('S256');
+    const state = authUrl.searchParams.get('state')!;
+    const oauthSetCookie = startRes.headers.get('Set-Cookie')!;
+    expect(oauthSetCookie).toContain('vl_oauth=');
+    expect(oauthSetCookie).toContain('HttpOnly');
+    expect(oauthSetCookie).toContain('Secure');
+    expect(oauthSetCookie).toContain('SameSite=None');
+    const oauthCookiePair = oauthSetCookie.split(';')[0];
+
+    // Mismatched CSRF state is rejected
+    const badStateRes = await worker.fetch(
+      new Request('https://vaultlink-api.example/api/auth/google/callback?code=abc&state=wrong', {
+        headers: { Cookie: oauthCookiePair, 'CF-Connecting-IP': '203.0.113.20' },
+      }),
+      mock.env
+    );
+    expect(badStateRes.status).toBe(302);
+    expect(badStateRes.headers.get('Location')).toContain('auth_error=invalid_state');
+
+    // Mock Google token + userinfo endpoints
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const target = String(input);
+      if (target === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'mock-access-token' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (target === 'https://openidconnect.googleapis.com/v1/userinfo') {
+        return new Response(
+          JSON.stringify({
+            sub: 'google-sub-123',
+            email: 'owner@example.com',
+            email_verified: true,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return originalFetch(input);
+    }) as typeof fetch;
+
+    try {
+      const cbRes = await worker.fetch(
+        new Request(
+          `https://vaultlink-api.example/api/auth/google/callback?code=good-code&state=${encodeURIComponent(state)}`,
+          {
+            headers: { Cookie: oauthCookiePair, 'CF-Connecting-IP': '203.0.113.20' },
+          }
+        ),
+        mock.env
+      );
+      expect(cbRes.status).toBe(302);
+      expect(cbRes.headers.get('Location')).toBe('https://vaultlink-app.pages.dev/dashboard');
+      expect(mock.users.size).toBe(1);
+      expect(mock.sessions.size).toBe(1);
+
+      const sessionCookieHeader = cbRes.headers.get('Set-Cookie')!;
+      const sessionPair = sessionCookieHeader
+        .split(/,\s*(?=[^;]+=)/)
+        .find((c) => c.startsWith('vl_session='))!
+        .split(';')[0];
+
+      // Session token itself is hashed in D1 (raw token never stored)
+      const rawSessionVal = decodeURIComponent(sessionPair.slice('vl_session='.length));
+      expect(mock.sessions.has(rawSessionVal)).toBe(false);
+
+      // /api/auth/me returns authenticated user and credentialed CORS header
+      const meRes = await worker.fetch(
+        new Request('https://vaultlink-api.example/api/auth/me', {
+          headers: {
+            Cookie: sessionPair,
+            Origin: 'https://vaultlink-app.pages.dev',
+          },
+        }),
+        mock.env
+      );
+      expect(meRes.status).toBe(200);
+      expect(meRes.headers.get('Access-Control-Allow-Credentials')).toBe('true');
+      const me = (await meRes.json()) as { authenticated: boolean; user: { id: string; email: string } };
+      expect(me.authenticated).toBe(true);
+      expect(me.user.email).toBe('owner@example.com');
+
+      // Create vault while signed in -> attached to owner_user_id
+      const salt = generateSaltBase64();
+      const keys = await deriveVaultKeys('owner-vault-passphrase', salt);
+      const enc = await encryptManifest(keys.encryptionKey, {
+        version: 1,
+        canary: CANARY_VALUE,
+        vaultName: 'Owner Vault',
+        files: [],
+      });
+      const createRes = await worker.fetch(
+        new Request('https://vaultlink-api.example/api/vaults', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Cookie: sessionPair,
+            'CF-Connecting-IP': '203.0.113.20',
+          },
+          body: JSON.stringify({
+            salt,
+            manifestIv: enc.ivBase64,
+            editTokenHash: keys.editTokenHashHex,
+            ttlDays: 30,
+          }),
+        }),
+        mock.env
+      );
+      expect(createRes.status).toBe(201);
+      const created = (await createRes.json()) as { vaultId: string };
+      expect(mock.vaults.get(created.vaultId)?.owner_user_id).toBe(me.user.id);
+
+      // Dashboard lists only owner's vaults without keys/filenames
+      const listRes = await worker.fetch(
+        new Request('https://vaultlink-api.example/api/dashboard/vaults', {
+          headers: { Cookie: sessionPair, 'CF-Connecting-IP': '203.0.113.20' },
+        }),
+        mock.env
+      );
+      expect(listRes.status).toBe(200);
+      const listBody = (await listRes.json()) as { vaults: Array<{ vaultId: string }> };
+      expect(listBody.vaults.map((v) => v.vaultId)).toEqual([created.vaultId]);
+      expect(JSON.stringify(listBody)).not.toContain('editToken');
+      expect(JSON.stringify(listBody)).not.toContain('Owner Vault');
+
+      // Cross-origin CSRF DELETE with owner cookie is rejected
+      const csrfDelRes = await worker.fetch(
+        new Request(`https://vaultlink-api.example/api/vaults/${created.vaultId}`, {
+          method: 'DELETE',
+          headers: {
+            Cookie: sessionPair,
+            Origin: 'https://evil.example',
+            'CF-Connecting-IP': '203.0.113.20',
+          },
+        }),
+        mock.env
+      );
+      expect(csrfDelRes.status).toBe(403);
+      expect(mock.vaults.has(created.vaultId)).toBe(true);
+
+      // Owner can delete vault using session cookie alone (no X-Edit-Token)
+      const delRes = await worker.fetch(
+        new Request(`https://vaultlink-api.example/api/vaults/${created.vaultId}`, {
+          method: 'DELETE',
+          headers: {
+            Cookie: sessionPair,
+            Origin: 'https://vaultlink-app.pages.dev',
+            'CF-Connecting-IP': '203.0.113.20',
+          },
+        }),
+        mock.env
+      );
+      expect(delRes.status).toBe(204);
+      expect(mock.vaults.has(created.vaultId)).toBe(false);
+
+      // Logout deletes session in D1
+      const logoutRes = await worker.fetch(
+        new Request('https://vaultlink-api.example/api/auth/logout', {
+          method: 'POST',
+          headers: {
+            Cookie: sessionPair,
+            Origin: 'https://vaultlink-app.pages.dev',
+          },
+        }),
+        mock.env
+      );
+      expect(logoutRes.status).toBe(204);
+      expect(mock.sessions.size).toBe(0);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

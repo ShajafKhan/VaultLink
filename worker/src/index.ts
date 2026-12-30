@@ -11,6 +11,23 @@ import {
   reportVaultRequestSchema,
   VAULT_ID_REGEX,
 } from '../../src/shared/schemas';
+import {
+  buildClearCookie,
+  buildGoogleAuthUrl,
+  buildOAuthStateCookie,
+  createSessionCookie,
+  destroySession,
+  exchangeGoogleCodeForProfile,
+  getAppBaseUrl,
+  getAuthenticatedUser,
+  getGoogleRedirectUri,
+  generatePkceChallenge,
+  isGoogleOAuthConfigured,
+  OAUTH_COOKIE_NAME,
+  parseOAuthStateCookie,
+  upsertGoogleUser,
+  verifyOAuthState,
+} from './auth';
 import { purgeVault, runScheduledCleanup } from './cleanup';
 import {
   constantTimeHexEqual,
@@ -28,6 +45,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 interface VaultRow {
   id: string;
+  owner_user_id: string | null;
   salt: string;
   manifest_iv: string;
   manifest_version: number;
@@ -111,6 +129,7 @@ function baseSecurityHeaders(env: Env, requestId: string, origin: string | null)
   const allowedOrigin = resolveAllowedOrigin(env);
   if (allowedOrigin && origin && origin === allowedOrigin) {
     headers.set('Access-Control-Allow-Origin', allowedOrigin);
+    headers.set('Access-Control-Allow-Credentials', 'true');
     headers.set('Vary', 'Origin');
     headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
     headers.set('Access-Control-Allow-Headers', 'Content-Type, X-Edit-Token, Authorization');
@@ -324,9 +343,200 @@ async function handleRequest(
       {
         turnstileEnabled,
         turnstileSiteKey: turnstileEnabled ? turnstileSiteKey : null,
-        googleOAuthEnabled: false,
+        googleOAuthEnabled: isGoogleOAuthConfigured(env),
         maxFileBytes: MAX_FILE_BYTES,
         maxVaultBytes: MAX_VAULT_BYTES,
+      },
+      200,
+      headers
+    );
+  }
+
+  // GET /api/auth/google
+  if (method === 'GET' && pathname === '/api/auth/google') {
+    if (!(await checkRateLimit(env, `oauth-start:${ip}`, 30, 15 * 60 * 1000))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        429,
+        'rate-limited',
+        'Too many requests',
+        'Please wait before trying to sign in again.'
+      );
+    }
+    if (!isGoogleOAuthConfigured(env)) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        503,
+        'oauth-unconfigured',
+        'Sign-in unavailable',
+        'Google OAuth is not configured in this environment.'
+      );
+    }
+    const state = generateOpaqueToken();
+    const codeVerifier = generateOpaqueToken();
+    const codeChallenge = await generatePkceChallenge(codeVerifier);
+    const redirectUri = getGoogleRedirectUri(request, env);
+    const authUrl = buildGoogleAuthUrl({
+      clientId: env.GOOGLE_CLIENT_ID!.trim(),
+      redirectUri,
+      state,
+      codeChallenge,
+    });
+
+    headers.append('Set-Cookie', buildOAuthStateCookie(request, env, state, codeVerifier));
+    headers.set('Location', authUrl);
+    return new Response(null, { status: 302, headers });
+  }
+
+  // GET /api/auth/google/callback
+  if (method === 'GET' && pathname === '/api/auth/google/callback') {
+    const appBase = getAppBaseUrl(request, env);
+    const clearOAuthCookie = buildClearCookie(request, env, OAUTH_COOKIE_NAME);
+    const failRedirect = (reason: string) => {
+      headers.append('Set-Cookie', clearOAuthCookie);
+      headers.set('Location', `${appBase}/dashboard?auth_error=${encodeURIComponent(reason)}`);
+      return new Response(null, { status: 302, headers });
+    };
+
+    if (!(await checkRateLimit(env, `oauth-callback:${ip}`, 30, 15 * 60 * 1000))) {
+      return failRedirect('rate_limited');
+    }
+    if (!isGoogleOAuthConfigured(env)) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        503,
+        'oauth-unconfigured',
+        'Sign-in unavailable',
+        'Google OAuth is not configured in this environment.'
+      );
+    }
+
+    if (url.searchParams.get('error')) {
+      return failRedirect('access_denied');
+    }
+
+    const code = url.searchParams.get('code')?.trim();
+    const returnedState = url.searchParams.get('state')?.trim() ?? null;
+    const saved = parseOAuthStateCookie(request);
+    if (!code || !saved || !verifyOAuthState(saved.state, returnedState)) {
+      return failRedirect('invalid_state');
+    }
+
+    const redirectUri = getGoogleRedirectUri(request, env);
+    const profile = await exchangeGoogleCodeForProfile({
+      clientId: env.GOOGLE_CLIENT_ID!.trim(),
+      clientSecret: env.GOOGLE_CLIENT_SECRET!.trim(),
+      code,
+      codeVerifier: saved.codeVerifier,
+      redirectUri,
+    });
+    if (!profile) {
+      return failRedirect('exchange_failed');
+    }
+
+    const user = await upsertGoogleUser(env, profile.sub, profile.email);
+    const sessionCookie = await createSessionCookie(request, env, user.id);
+
+    headers.append('Set-Cookie', clearOAuthCookie);
+    headers.append('Set-Cookie', sessionCookie);
+    headers.set('Location', `${appBase}/dashboard`);
+    return new Response(null, { status: 302, headers });
+  }
+
+  // GET /api/auth/me
+  if (method === 'GET' && pathname === '/api/auth/me') {
+    const user = await getAuthenticatedUser(request, env);
+    return jsonResponse(
+      {
+        authenticated: user !== null,
+        user: user ? { id: user.id, email: user.email, createdAt: user.created_at } : null,
+      },
+      200,
+      headers
+    );
+  }
+
+  // POST /api/auth/logout
+  if (method === 'POST' && pathname === '/api/auth/logout') {
+    const allowed = resolveAllowedOrigin(env);
+    if (allowed && origin && origin !== allowed) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        403,
+        'forbidden',
+        'Invalid origin',
+        'Cross-site logout request rejected.'
+      );
+    }
+    const cleared = await destroySession(request, env);
+    headers.append('Set-Cookie', cleared);
+    return new Response(null, { status: 204, headers });
+  }
+
+  // GET /api/dashboard/vaults
+  if (method === 'GET' && pathname === '/api/dashboard/vaults') {
+    if (!(await checkRateLimit(env, `dashboard:${ip}`, 120, 15 * 60 * 1000))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        429,
+        'rate-limited',
+        'Too many requests',
+        'Please wait before refreshing your dashboard.'
+      );
+    }
+    const user = await getAuthenticatedUser(request, env);
+    if (!user) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        401,
+        'unauthorized',
+        'Authentication required',
+        'Sign in with Google to view your vaults.'
+      );
+    }
+    const nowIso = new Date().toISOString();
+    const rows =
+      (
+        await env.DB.prepare(
+          `SELECT id, total_bytes, manifest_version, manifest_ready, expires_at, created_at
+           FROM vaults
+           WHERE owner_user_id = ? AND expires_at > ?
+           ORDER BY created_at DESC
+           LIMIT 200`
+        )
+          .bind(user.id, nowIso)
+          .all<{
+            id: string;
+            total_bytes: number;
+            manifest_version: number;
+            manifest_ready: number;
+            expires_at: string;
+            created_at: string;
+          }>()
+      ).results ?? [];
+
+    return jsonResponse(
+      {
+        vaults: rows.map((row) => ({
+          vaultId: row.id,
+          totalBytes: row.total_bytes,
+          manifestVersion: row.manifest_version,
+          manifestReady: row.manifest_ready === 1,
+          expiresAt: row.expires_at,
+          createdAt: row.created_at,
+        })),
       },
       200,
       headers
@@ -850,6 +1060,7 @@ async function handleRequest(
       }
     }
 
+    const authUser = await getAuthenticatedUser(request, env);
     const nowMs = Date.now();
     const createdAt = new Date(nowMs).toISOString();
     const expiresAt = new Date(nowMs + parsed.data.ttlDays * DAY_MS).toISOString();
@@ -857,10 +1068,11 @@ async function handleRequest(
 
     await env.DB.batch([
       env.DB.prepare(
-        `INSERT INTO vaults (id, salt, manifest_iv, manifest_version, manifest_ready, edit_token_hash, total_bytes, expires_at, created_at)
-         VALUES (?, ?, ?, 1, 0, ?, 0, ?, ?)`
+        `INSERT INTO vaults (id, owner_user_id, salt, manifest_iv, manifest_version, manifest_ready, edit_token_hash, total_bytes, expires_at, created_at)
+         VALUES (?, ?, ?, ?, 1, 0, ?, 0, ?, ?)`
       ).bind(
         vaultId,
+        authUser?.id ?? null,
         parsed.data.salt,
         parsed.data.manifestIv,
         parsed.data.editTokenHash.toLowerCase(),
@@ -1648,9 +1860,9 @@ async function handleRequest(
       );
     }
 
-    const vault = await env.DB.prepare('SELECT id, edit_token_hash FROM vaults WHERE id = ?')
+    const vault = await env.DB.prepare('SELECT id, owner_user_id, edit_token_hash FROM vaults WHERE id = ?')
       .bind(vaultId)
-      .first<{ id: string; edit_token_hash: string }>();
+      .first<{ id: string; owner_user_id: string | null; edit_token_hash: string }>();
     if (!vault) {
       return problemResponse(
         request,
@@ -1663,7 +1875,20 @@ async function handleRequest(
       );
     }
 
-    if (!(await verifyEditToken(request.headers.get('X-Edit-Token'), vault.edit_token_hash))) {
+    const editTokenOk = await verifyEditToken(
+      request.headers.get('X-Edit-Token'),
+      vault.edit_token_hash
+    );
+    let ownerOk = false;
+    if (!editTokenOk && vault.owner_user_id) {
+      const originMismatch = Boolean(allowedOrigin && origin && origin !== allowedOrigin);
+      if (!originMismatch) {
+        const authUser = await getAuthenticatedUser(request, env);
+        ownerOk = authUser !== null && authUser.id === vault.owner_user_id;
+      }
+    }
+
+    if (!editTokenOk && !ownerOk) {
       return problemResponse(
         request,
         headers,

@@ -198,3 +198,27 @@ export interface AppConfigResponse {
   maxFileBytes: number;
   maxVaultBytes: number;
 }
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  createdAt: string;
+}
+
+export interface AuthSessionResponse {
+  authenticated: boolean;
+  user: AuthUser | null;
+}
+
+export interface DashboardVaultSummary {
+  vaultId: string;
+  totalBytes: number;
+  manifestVersion: number;
+  manifestReady: boolean;
+  expiresAt: string;
+  createdAt: string;
+}
+
+export interface DashboardVaultsResponse {
+  vaults: DashboardVaultSummary[];
+}

@@ -87,10 +87,11 @@ export async function runScheduledCleanup(env: Env): Promise<{
     orphanFilesPurged += 1;
   }
 
-  // 4. Expired blob tokens and rate-limit buckets
+  // 4. Expired blob tokens, rate-limit buckets, and sessions
   await env.DB.batch([
     env.DB.prepare('DELETE FROM blob_tokens WHERE expires_at_ms <= ? OR used = 1').bind(nowMs),
     env.DB.prepare('DELETE FROM rate_limits WHERE reset_at_ms <= ?').bind(nowMs),
+    env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(nowIso),
   ]);
 
   return { expiredVaultsPurged, abandonedVaultsPurged, orphanFilesPurged };

@@ -2,8 +2,10 @@ import {
   type AccessVaultResponse,
   accessVaultResponseSchema,
   type AppConfigResponse,
+  type AuthSessionResponse,
   type CommitManifestResponse,
   type CreateVaultResponse,
+  type DashboardVaultsResponse,
   type FileDownloadUrlResponse,
   type PresignFileResponse,
   type ProblemDetails,
@@ -122,6 +124,7 @@ async function requestJson<T>(
         url,
         {
           ...init,
+          credentials: init.credentials ?? 'include',
           headers: {
             Accept: 'application/json',
             ...(init.body ? { 'Content-Type': 'application/json' } : {}),
@@ -154,6 +157,46 @@ async function requestJson<T>(
 
 export async function getAppConfig(): Promise<AppConfigResponse> {
   return requestJson<AppConfigResponse>('/api/config');
+}
+
+export function getGoogleLoginUrl(): string {
+  return resolveApiUrl('/api/auth/google');
+}
+
+export async function getAuthSession(): Promise<AuthSessionResponse> {
+  return requestJson<AuthSessionResponse>('/api/auth/me', {}, { retries: 0 });
+}
+
+export async function logout(): Promise<void> {
+  const res = await fetchWithTimeout(
+    '/api/auth/logout',
+    {
+      method: 'POST',
+      credentials: 'include',
+    },
+    DEFAULT_TIMEOUT_MS
+  );
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+}
+
+export async function getDashboardVaults(): Promise<DashboardVaultsResponse> {
+  return requestJson<DashboardVaultsResponse>('/api/dashboard/vaults');
+}
+
+export async function deleteOwnedVault(vaultId: string): Promise<void> {
+  const res = await fetchWithTimeout(
+    `/api/vaults/${encodeURIComponent(vaultId)}`,
+    {
+      method: 'DELETE',
+      credentials: 'include',
+    },
+    DEFAULT_TIMEOUT_MS
+  );
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
 }
 
 export async function createVault(payload: {

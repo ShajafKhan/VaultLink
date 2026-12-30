@@ -27,9 +27,9 @@
   - [x] Add Worker integration tests (`tests/worker.test.ts`) covering API CSP, `Content-Length` pre-check, compensating D1 rollback on R2 failure, and cross-vault `fileId` collision `409`.
   - [ ] Add checked-in Playwright E2E suite for CI, enable Turnstile (`VITE_TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY`), bind custom domain + `workers_dev: false`, confirm `03:00 UTC` cron log (`scheduled_cleanup_complete`), and tag `v1.0.0`.
   - [ ] Run `npm audit`, Lighthouse accessibility/performance audit (WCAG AA, zero CLS, zero FOUC), and complete `docs/DEPLOY.md` checklist.
-- [ ] **Optional Google OAuth Dashboard**
-  - [ ] Implement `/api/auth/google`, `/api/auth/google/callback`, `/api/auth/logout` (`HttpOnly; Secure; SameSite=Lax` D1 sessions), and `GET /api/dashboard/vaults`.
-  - [ ] Replace `/dashboard` placeholder UI with live vault management table (label, ID, expiry, size, delete) when OAuth is enabled.
+- [x] **Optional Google OAuth Dashboard**
+  - [x] Implement `/api/auth/google`, `/api/auth/google/callback`, `/api/auth/logout` (`HttpOnly; Secure; SameSite=Lax`/`SameSite=None` hashed D1 sessions), and `GET /api/dashboard/vaults`.
+  - [x] Replace `/dashboard` placeholder UI with live vault management table (ID, status, size, created, expiry, copy, open, delete) when OAuth is enabled.
 
 ## Later / Parking Lot
 - [ ] Client-side "Download All as ZIP" (`fflate`) streaming decrypted files in browser memory.
