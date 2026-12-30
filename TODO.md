@@ -26,13 +26,13 @@
   - [x] Live browser verification across create, wrong passphrase, decrypt, text/PNG/PDF `blob:` previews, add/rename/replace, 2-tab `409 Conflict` + reload, theme toggle, mobile `390x844`, Report modal render, and delete.
   - [x] Add Worker integration tests (`tests/worker.test.ts`) covering API CSP, `Content-Length` pre-check, compensating D1 rollback on R2 failure, and cross-vault `fileId` collision `409`.
   - [ ] Add checked-in Playwright E2E suite for CI, enable Turnstile (`VITE_TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY`), bind custom domain + `workers_dev: false`, confirm `03:00 UTC` cron log (`scheduled_cleanup_complete`), and tag `v1.0.0`.
-  - [ ] Run `npm audit`, Lighthouse accessibility/performance audit (WCAG AA, zero CLS, zero FOUC), and complete `docs/DEPLOY.md` checklist.
+  - [x] Run `npm audit --omit=dev` (0 vulnerabilities after `zod` v4 upgrade), add GitHub Actions CI (`.github/workflows/ci.yml`), and verify production builds.
 - [x] **Optional Google OAuth Dashboard**
   - [x] Implement `/api/auth/google`, `/api/auth/google/callback`, `/api/auth/logout` (`HttpOnly; Secure; SameSite=Lax`/`SameSite=None` hashed D1 sessions), and `GET /api/dashboard/vaults`.
   - [x] Replace `/dashboard` placeholder UI with live vault management table (ID, status, size, created, expiry, copy, open, delete) when OAuth is enabled.
 
 ## Later / Parking Lot
-- [ ] Client-side "Download All as ZIP" (`fflate`) streaming decrypted files in browser memory.
+- [x] Client-side "Download All as ZIP" (`fflate`) decrypting files sequentially in browser memory.
 - [ ] Additional third-party OAuth providers (GitHub / Apple) for the optional dashboard.
 - [ ] Chunked streaming AES-GCM encryption if file size caps are raised above 50 MB.
 

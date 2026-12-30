@@ -813,6 +813,69 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     }
   }
 
+  async function handleDownloadAllZip() {
+    if (!manifest || manifest.files.length === 0 || actionBusy) return;
+    setActionBusy(true);
+    setWorkspaceError(null);
+    try {
+      const archive: Record<string, Uint8Array> = {};
+      const usedNames = new Set<string>();
+      const total = manifest.files.length;
+
+      for (let i = 0; i < total; i++) {
+        const entry = manifest.files[i];
+        setStatusMessage(`Decrypting ${i + 1}/${total}: ${entry.name}...`);
+        const plain = await decryptFileEntry(entry);
+        const baseName = sanitizeFilename(entry.name);
+        let entryName = baseName;
+        let counter = 2;
+        while (usedNames.has(entryName.toLowerCase())) {
+          const dot = baseName.lastIndexOf('.');
+          entryName =
+            dot > 0
+              ? `${baseName.slice(0, dot)} (${counter})${baseName.slice(dot)}`
+              : `${baseName} (${counter})`;
+          counter += 1;
+        }
+        usedNames.add(entryName.toLowerCase());
+        archive[entryName] = new Uint8Array(plain);
+      }
+
+      setStatusMessage('Building ZIP archive...');
+      const { zipSync } = await import('fflate');
+      const zipped = zipSync(archive, { level: 0 });
+      const blob = new Blob([zipped.slice()], { type: 'application/zip' });
+      const url = URL.createObjectURL(blob);
+      try {
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = `${sanitizeFilename(manifest.vaultName || vaultId)}.zip`;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        const timerId = window.setTimeout(() => {
+          URL.revokeObjectURL(url);
+          downloadObjectUrlsRef.current.delete(url);
+        }, 1500);
+        downloadObjectUrlsRef.current.set(url, timerId);
+      } catch (clickErr) {
+        URL.revokeObjectURL(url);
+        throw clickErr;
+      }
+      setStatusMessage(`Downloaded ${total} file${total === 1 ? '' : 's'} as ZIP.`);
+    } catch (err) {
+      setWorkspaceError(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Unable to create ZIP archive.'
+      );
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
   const filteredFiles = useMemo(() => {
     if (!manifest) return [];
     const query = searchQuery.trim().toLowerCase();
@@ -1144,6 +1207,21 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
             >
               <FileTextIcon className="w-4 h-4" />
               Add Text
+            </button>
+          )}
+          {manifest.files.length > 0 && (
+            <button
+              type="button"
+              disabled={actionBusy}
+              onClick={() => void handleDownloadAllZip()}
+              className="btn-transition inline-flex items-center gap-1.5 px-3.5 min-h-[44px] radius-token border text-sm font-medium whitespace-nowrap hover:bg-[var(--bg-subtle)] disabled:opacity-60"
+              style={{
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <DownloadIcon className="w-4 h-4" />
+              Download ZIP
             </button>
           )}
           <button
