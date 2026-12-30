@@ -33,6 +33,24 @@
 /dashboard/*
   X-Robots-Tag: noindex, follow
 
+/login
+  X-Robots-Tag: noindex, follow
+
+/login/
+  X-Robots-Tag: noindex, follow
+
+/signup
+  X-Robots-Tag: noindex, follow
+
+/signup/
+  X-Robots-Tag: noindex, follow
+
+/forgot-password
+  X-Robots-Tag: noindex, follow
+
+/forgot-password/
+  X-Robots-Tag: noindex, follow
+
 /v/*
   X-Robots-Tag: noindex, nofollow
   Cache-Control: no-cache

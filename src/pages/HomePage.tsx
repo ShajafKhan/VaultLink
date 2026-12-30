@@ -3,8 +3,8 @@ import { shouldInterceptLink } from '../components/Breadcrumb';
 import { ArrowRightIcon, FolderLockIcon, LinkIcon } from '../components/Icons';
 import { Button, buttonVariants } from '../components/ui/button';
 import { Input } from '../components/ui/input';
-import { VAULT_ID_REGEX } from '../shared/schemas';
 import { AUTHOR_PROFILE, FAQ_ITEMS } from '../shared/seo';
+import { extractVaultId } from '../shared/vaultUrl';
 
 interface HomePageProps {
   onNavigate: (path: string) => void;
@@ -36,55 +36,6 @@ const SPECS = [
     value: '8 characters (never stored, never recoverable)',
   },
 ] as const;
-
-function matchVaultId(candidate: string): string | null {
-  const clean = candidate.replace(/^\/+|\/+$/g, '');
-  if (!clean) return null;
-  if (VAULT_ID_REGEX.test(clean)) {
-    return clean;
-  }
-  const lower = clean.toLowerCase();
-  if (VAULT_ID_REGEX.test(lower)) {
-    return lower;
-  }
-  return null;
-}
-
-function extractVaultId(rawInput: string): string | null {
-  const trimmed = rawInput.trim();
-  if (!trimmed) return null;
-
-  // Bare ID or slug (e.g. Test01, team-docs, AbCdEf1234)
-  if (!trimmed.includes('/') && !trimmed.includes('.')) {
-    return matchVaultId(trimmed);
-  }
-
-  // Relative path (e.g. /v/Test01, v/Test01, V/Test01, /Test01)
-  const relMatch = trimmed.match(/^\/?(?:v\/)?([^/?#]+)\/?$/i);
-  if (relMatch && !trimmed.includes('://')) {
-    try {
-      const id = matchVaultId(decodeURIComponent(relMatch[1]));
-      if (id) return id;
-    } catch {
-      return null;
-    }
-  }
-
-  // Full URL or host/path (e.g. https://vaultlink-app.pages.dev/v/Test01)
-  try {
-    const candidate = trimmed.includes('://') ? trimmed : `https://${trimmed}`;
-    const url = new URL(candidate);
-    const match = url.pathname.match(/^\/(?:v\/)?([^/?#]+)\/?$/i);
-    if (match) {
-      const decoded = decodeURIComponent(match[1]);
-      return matchVaultId(decoded);
-    }
-  } catch {
-    // fall through
-  }
-
-  return null;
-}
 
 export function HomePage({ onNavigate }: HomePageProps) {
   const [vaultInput, setVaultInput] = useState('');
@@ -297,12 +248,12 @@ export function HomePage({ onNavigate }: HomePageProps) {
           <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
             VaultLink is built and maintained by {AUTHOR_PROFILE.name} as a public, zero-knowledge file sharing utility using the native Web Crypto API on Cloudflare Pages, Workers, D1, and R2. The source code is open for inspection on GitHub so you can verify how keys are derived and encrypted inside your browser.
           </p>
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-0 text-xs">
             <a
               href={AUTHOR_PROFILE.githubUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="underline inline-flex items-center min-h-[44px] -my-2.5 hover:text-[var(--text-primary)]"
+              className="underline inline-flex items-center min-h-[44px] hover:text-[var(--text-primary)]"
               style={{ color: 'var(--text-secondary)' }}
             >
               GitHub profile
@@ -311,7 +262,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
               href={AUTHOR_PROFILE.repoUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="underline inline-flex items-center min-h-[44px] -my-2.5 hover:text-[var(--text-primary)]"
+              className="underline inline-flex items-center min-h-[44px] hover:text-[var(--text-primary)]"
               style={{ color: 'var(--text-secondary)' }}
             >
               VaultLink source repository
@@ -340,7 +291,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
           }}
           className={buttonVariants()}
         >
-          <span>Go to Upload (/new)</span>
+          <span>Create Encrypted Vault</span>
           <ArrowRightIcon className="w-4 h-4" />
         </a>
       </section>

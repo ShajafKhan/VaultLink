@@ -1,12 +1,24 @@
-import { useCallback, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import {
+  accessVault,
   ApiError,
   deleteOwnedVault,
+  deletePasskey,
   getAppConfig,
   getDashboardVaults,
-  getGoogleLoginUrl,
+  getPasskeyRegistrationOptions,
+  linkVaultToAccount,
+  listPasskeys,
   logout,
+  verifyPasskeyRegistration,
 } from '../api/client';
+import { deriveVaultKeys } from '../crypto/engine';
+import { createPasskeyCredential } from '../lib/webauthn';
+import {
+  AUTH_ERROR_MESSAGES,
+  AuthOptionsPanel,
+  useAuthProviderConfig,
+} from '../components/AuthOptionsPanel';
 import { Breadcrumb, shouldInterceptLink } from '../components/Breadcrumb';
 import { ConfirmModal } from '../components/ConfirmModal';
 import {
@@ -14,27 +26,41 @@ import {
   CheckIcon,
   CopyIcon,
   ExternalLinkIcon,
+  EyeIcon,
+  EyeOffIcon,
+  KeyIcon,
+  LinkIcon,
   RefreshIcon,
   TrashIcon,
 } from '../components/Icons';
+import { Modal } from '../components/Modal';
+import { TurnstileWidget } from '../components/TurnstileWidget';
 import { Badge } from '../components/ui/badge';
 import { Button, buttonVariants } from '../components/ui/button';
+import { Input } from '../components/ui/input';
 import { Skeleton } from '../components/ui/skeleton';
-import type { AuthUser, DashboardVaultSummary } from '../shared/schemas';
+import type {
+  AuthProvider,
+  AuthUser,
+  DashboardVaultSummary,
+  PasskeySummary,
+} from '../shared/schemas';
 import { getRouteMeta } from '../shared/seo';
+import { extractVaultId } from '../shared/vaultUrl';
 
 interface DashboardPageProps {
   user?: AuthUser | null;
+  providers?: AuthProvider[];
   authChecked?: boolean;
-  onAuthChange?: (user: AuthUser | null) => void;
+  onAuthChange?: (user: AuthUser | null, providers?: AuthProvider[]) => void;
   onNavigate: (path: string) => void;
 }
 
-const AUTH_ERROR_MESSAGES: Record<string, string> = {
-  access_denied: 'Google sign-in was canceled before completion.',
-  invalid_state: 'Sign-in verification expired or did not match. Please try again.',
-  exchange_failed: 'Could not complete Google sign-in. Please try again.',
-  rate_limited: 'Too many sign-in attempts. Please wait a few minutes and try again.',
+const PROVIDER_LABELS: Record<AuthProvider, string> = {
+  google: 'Google',
+  github: 'GitHub',
+  email: 'Email',
+  passkey: 'Passkey',
 };
 
 function formatBytes(bytes: number): string {
@@ -69,20 +95,36 @@ function readAuthErrorFromUrl(): string | null {
 
 export function DashboardPage({
   user = null,
+  providers = [],
   authChecked = false,
   onAuthChange,
   onNavigate,
 }: DashboardPageProps) {
   const { breadcrumbs } = getRouteMeta({ page: 'dashboard' });
-  const [oauthEnabled, setOauthEnabled] = useState<boolean | null>(null);
+  const providerConfig = useAuthProviderConfig();
+  const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [vaults, setVaults] = useState<DashboardVaultSummary[]>([]);
   const [loadingVaults, setLoadingVaults] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState('');
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+
+  const [passkeys, setPasskeys] = useState<PasskeySummary[]>([]);
+  const [passkeyLabel, setPasskeyLabel] = useState('');
+  const [addingPasskey, setAddingPasskey] = useState(false);
+
+  const [linkModalOpen, setLinkModalOpen] = useState(false);
+  const [linkVaultInput, setLinkVaultInput] = useState('');
+  const [linkPassphrase, setLinkPassphrase] = useState('');
+  const [showLinkPassphrase, setShowLinkPassphrase] = useState(false);
+  const [linking, setLinking] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
 
   useEffect(() => {
     const urlError = readAuthErrorFromUrl();
@@ -95,15 +137,33 @@ export function DashboardPage({
     let active = true;
     getAppConfig()
       .then((cfg) => {
-        if (active) setOauthEnabled(cfg.googleOAuthEnabled);
+        if (!active) return;
+        setTurnstileSiteKey(
+          cfg.turnstileEnabled && cfg.turnstileSiteKey ? cfg.turnstileSiteKey : null
+        );
       })
       .catch(() => {
-        if (active) setOauthEnabled(false);
+        if (!active) return;
+        setTurnstileSiteKey(null);
       });
     return () => {
       active = false;
     };
   }, []);
+
+  const handleTurnstileToken = useCallback((token: string | null) => {
+    setTurnstileToken(token);
+  }, []);
+
+  const loadPasskeys = useCallback(async () => {
+    if (!user) return;
+    try {
+      const res = await listPasskeys();
+      setPasskeys(res.passkeys);
+    } catch {
+      setPasskeys([]);
+    }
+  }, [user]);
 
   const loadVaults = useCallback(async () => {
     if (!user) return;
@@ -114,7 +174,7 @@ export function DashboardPage({
       setVaults(data.vaults);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
-        onAuthChange?.(null);
+        onAuthChange?.(null, []);
         setVaults([]);
       } else {
         setError(err instanceof Error ? err.message : 'Unable to load your vaults.');
@@ -127,10 +187,121 @@ export function DashboardPage({
   useEffect(() => {
     if (user) {
       void loadVaults();
+      void loadPasskeys();
     } else {
       setVaults([]);
+      setPasskeys([]);
     }
-  }, [user, loadVaults]);
+  }, [user, loadVaults, loadPasskeys]);
+
+  async function handleAddPasskey(e: FormEvent) {
+    e.preventDefault();
+    if (addingPasskey || !user) return;
+    setAddingPasskey(true);
+    setError(null);
+    try {
+      const { challengeId, options } = await getPasskeyRegistrationOptions();
+      const credential = await createPasskeyCredential(options);
+      const label = passkeyLabel.trim() || 'This device';
+      const { passkey } = await verifyPasskeyRegistration(challengeId, credential, label);
+      setPasskeys((prev) => [passkey, ...prev]);
+      if (!providers.includes('passkey')) {
+        onAuthChange?.(user, [...providers, 'passkey']);
+      }
+      setPasskeyLabel('');
+      setStatusMessage(`Added passkey "${passkey.label}".`);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'NotAllowedError') {
+        setError('Passkey registration was canceled.');
+      } else {
+        setError(err instanceof Error ? err.message : 'Could not register passkey.');
+      }
+    } finally {
+      setAddingPasskey(false);
+    }
+  }
+
+  async function handleRemovePasskey(id: string) {
+    if (!user) return;
+    setError(null);
+    try {
+      await deletePasskey(id);
+      const next = passkeys.filter((p) => p.id !== id);
+      setPasskeys(next);
+      if (next.length === 0) {
+        onAuthChange?.(user, providers.filter((p) => p !== 'passkey'));
+      }
+      setStatusMessage('Passkey removed.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not remove passkey.');
+    }
+  }
+
+  function openLinkModal() {
+    setLinkError(null);
+    setLinkVaultInput('');
+    setLinkPassphrase('');
+    setShowLinkPassphrase(false);
+    setTurnstileToken(null);
+    setLinkModalOpen(true);
+  }
+
+  function closeLinkModal() {
+    if (linking) return;
+    setLinkModalOpen(false);
+    setLinkError(null);
+    setLinkPassphrase('');
+  }
+
+  async function handleLinkVaultSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (linking) return;
+    const vaultId = extractVaultId(linkVaultInput);
+    if (!vaultId) {
+      setLinkError('Enter a valid vault link (e.g. /v/team-docs) or vault ID.');
+      document.getElementById('link-vault-id')?.focus();
+      return;
+    }
+    if (!linkPassphrase) {
+      setLinkError('Enter the vault passphrase to prove ownership locally.');
+      document.getElementById('link-vault-passphrase')?.focus();
+      return;
+    }
+    if (turnstileSiteKey && !turnstileToken) {
+      setLinkError('Complete the bot verification check before linking.');
+      return;
+    }
+
+    setLinking(true);
+    setLinkError(null);
+    setError(null);
+    try {
+      const meta = await accessVault(vaultId, turnstileToken ?? undefined);
+      const { editTokenHex } = await deriveVaultKeys(linkPassphrase, meta.salt);
+      const { vault } = await linkVaultToAccount(meta.vaultId, editTokenHex);
+      setVaults((prev) => {
+        const without = prev.filter((item) => item.vaultId !== vault.vaultId);
+        return [vault, ...without];
+      });
+      setLinkPassphrase('');
+      setLinkVaultInput('');
+      setLinkModalOpen(false);
+      setStatusMessage(`Linked vault ${vault.vaultId} to your account.`);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onAuthChange?.(null, []);
+        setLinkModalOpen(false);
+        setError('Your session expired. Sign in again to link a vault.');
+      } else {
+        setLinkError(err instanceof Error ? err.message : 'Unable to link this vault.');
+      }
+    } finally {
+      setLinking(false);
+      if (turnstileSiteKey) {
+        setTurnstileResetKey((k) => k + 1);
+      }
+    }
+  }
 
   async function handleCopyLink(vaultId: string) {
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -138,6 +309,7 @@ export function DashboardPage({
     try {
       await navigator.clipboard.writeText(link);
       setCopiedId(vaultId);
+      setStatusMessage(`Copied link for ${vaultId}.`);
       window.setTimeout(() => {
         setCopiedId((prev) => (prev === vaultId ? null : prev));
       }, 2000);
@@ -148,13 +320,16 @@ export function DashboardPage({
 
   async function handleConfirmDelete() {
     if (!pendingDeleteId) return;
+    const targetId = pendingDeleteId;
     setDeleting(true);
     setError(null);
     try {
-      await deleteOwnedVault(pendingDeleteId);
-      setVaults((prev) => prev.filter((v) => v.vaultId !== pendingDeleteId));
+      await deleteOwnedVault(targetId);
+      setVaults((prev) => prev.filter((v) => v.vaultId !== targetId));
       setPendingDeleteId(null);
+      setStatusMessage(`Deleted vault ${targetId}.`);
     } catch (err) {
+      setPendingDeleteId(null);
       setError(err instanceof Error ? err.message : 'Failed to delete vault.');
     } finally {
       setDeleting(false);
@@ -166,8 +341,10 @@ export function DashboardPage({
     setError(null);
     try {
       await logout();
-      onAuthChange?.(null);
+      onAuthChange?.(null, []);
       setVaults([]);
+      setPasskeys([]);
+      setStatusMessage('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not sign out.');
     } finally {
@@ -175,23 +352,46 @@ export function DashboardPage({
     }
   }
 
-  const isLoadingInitial = oauthEnabled === null || !authChecked;
+  const isLoadingInitial = providerConfig.googleEnabled === null || !authChecked;
+  const visibleProviders = Array.from(
+    new Set<AuthProvider>([
+      ...providers,
+      ...(passkeys.length > 0 ? (['passkey'] as AuthProvider[]) : []),
+    ])
+  );
 
   return (
     <div className={user ? 'space-y-8 handoff-in' : 'max-w-[640px] space-y-6 handoff-in'}>
       <div className="space-y-3">
         <Breadcrumb items={breadcrumbs} onNavigate={onNavigate} />
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <h1 className="text-2xl sm:text-3xl font-semibold">Dashboard</h1>
             {user && (
-              <p className="text-sm font-mono" style={{ color: 'var(--text-secondary)' }}>
-                {user.email}
-              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-sm font-mono" style={{ color: 'var(--text-secondary)' }}>
+                  {user.email}
+                </p>
+                {visibleProviders.map((provider) => (
+                  <Badge key={provider} variant="default">
+                    {PROVIDER_LABELS[provider]}
+                  </Badge>
+                ))}
+              </div>
             )}
           </div>
           {user && (
             <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={openLinkModal}
+                className="min-h-[44px]"
+              >
+                <LinkIcon className="w-4 h-4" />
+                Link existing vault
+              </Button>
               <Button
                 type="button"
                 variant="outline"
@@ -229,21 +429,6 @@ export function DashboardPage({
         </div>
       </div>
 
-      {authNotice && (
-        <div
-          role="alert"
-          className="flex items-start gap-3 p-4 border radius-token text-sm"
-          style={{
-            borderColor: 'var(--status-danger)',
-            backgroundColor: 'var(--bg-surface)',
-            color: 'var(--text-primary)',
-          }}
-        >
-          <AlertTriangleIcon className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>{authNotice}</span>
-        </div>
-      )}
-
       {error && (
         <div
           role="alert"
@@ -259,6 +444,12 @@ export function DashboardPage({
         </div>
       )}
 
+      {statusMessage && (
+        <p aria-live="polite" className="text-xs" style={{ color: 'var(--status-success)' }}>
+          {statusMessage}
+        </p>
+      )}
+
       {isLoadingInitial ? (
         <div className="space-y-4" aria-busy="true">
           <p role="status" className="sr-only">
@@ -270,7 +461,7 @@ export function DashboardPage({
       ) : user ? (
         <section className="space-y-4" aria-label="Your vaults">
           <p className="text-sm max-w-[68ch]" style={{ color: 'var(--text-secondary)' }}>
-            Vaults created while signed in appear here with opaque metadata only. Passphrases, encryption keys, and filenames never leave your browser.
+            Vaults created while signed in or linked with their passphrase appear here with opaque metadata only. Passphrases, encryption keys, and filenames never leave your browser.
           </p>
 
           {loadingVaults && vaults.length === 0 ? (
@@ -290,117 +481,161 @@ export function DashboardPage({
                 No vaults linked to this account yet.
               </p>
               <p className="text-sm max-w-[56ch]" style={{ color: 'var(--text-secondary)' }}>
-                Create a vault while signed in to keep its link, size, and expiration date listed here.
+                Create a vault while signed in, or link an existing vault using its link and passphrase to keep it listed here.
               </p>
-              <a
-                href="/new"
-                onClick={(e) => {
-                  if (!shouldInterceptLink(e)) return;
-                  e.preventDefault();
-                  onNavigate('/new');
-                }}
-                className={buttonVariants()}
-              >
-                Create a Vault
-              </a>
+              <div className="flex flex-wrap items-center gap-3">
+                <a
+                  href="/new"
+                  onClick={(e) => {
+                    if (!shouldInterceptLink(e)) return;
+                    e.preventDefault();
+                    onNavigate('/new');
+                  }}
+                  className={buttonVariants()}
+                >
+                  Create a Vault
+                </a>
+                <Button type="button" variant="outline" onClick={openLinkModal}>
+                  <LinkIcon className="w-4 h-4" />
+                  Link existing vault
+                </Button>
+              </div>
             </div>
           ) : (
-            <div
-              className="border radius-token overflow-x-auto"
-              style={{
-                borderColor: 'var(--border-hairline)',
-                backgroundColor: 'var(--bg-surface)',
-              }}
-            >
-              <table className="w-full text-sm text-left border-collapse">
-                <thead>
-                  <tr
-                    className="border-b text-xs uppercase tracking-wide"
-                    style={{
-                      borderColor: 'var(--border-hairline)',
-                      color: 'var(--text-muted)',
-                    }}
-                  >
-                    <th scope="col" className="py-3 px-4 font-medium">
-                      Vault ID
-                    </th>
-                    <th scope="col" className="py-3 px-4 font-medium">
-                      Status
-                    </th>
-                    <th scope="col" className="py-3 px-4 font-medium">
-                      Size
-                    </th>
-                    <th scope="col" className="py-3 px-4 font-medium">
-                      Created
-                    </th>
-                    <th scope="col" className="py-3 px-4 font-medium">
-                      Expires
-                    </th>
-                    <th scope="col" className="py-3 px-4 font-medium text-right">
-                      Actions
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {vaults.map((vault) => (
-                    <tr
-                      key={vault.vaultId}
-                      className="border-b last:border-b-0"
+            <>
+              {/* Mobile stacked vault list: zero horizontal scrolling */}
+              <ul
+                className="md:hidden divide-y border radius-token"
+                style={{
+                  borderColor: 'var(--border-hairline)',
+                  backgroundColor: 'var(--bg-surface)',
+                }}
+              >
+                {vaults.map((vault) => (
+                  <li key={vault.vaultId} className="p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <a
+                        href={`/v/${encodeURIComponent(vault.vaultId)}`}
+                        onClick={(e) => {
+                          if (!shouldInterceptLink(e)) return;
+                          e.preventDefault();
+                          onNavigate(`/v/${encodeURIComponent(vault.vaultId)}`);
+                        }}
+                        className="font-mono text-sm font-medium hover:underline truncate min-h-[44px] inline-flex items-center"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {vault.vaultId}
+                      </a>
+                      <Badge variant={vault.manifestReady ? 'accent' : 'warning'}>
+                        {vault.manifestReady ? 'Ready' : 'Incomplete'}
+                      </Badge>
+                    </div>
+                    <div
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono-tabular"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      <span>{formatBytes(vault.totalBytes)}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>Created {formatDate(vault.createdAt)}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>Expires {formatDate(vault.expiresAt)}</span>
+                    </div>
+                    <div
+                      className="flex items-center justify-end gap-1 pt-1 border-t"
                       style={{ borderColor: 'var(--border-hairline)' }}
                     >
-                      <td className="py-3 px-4 font-mono whitespace-nowrap">
-                        <a
-                          href={`/v/${encodeURIComponent(vault.vaultId)}`}
-                          onClick={(e) => {
-                            if (!shouldInterceptLink(e)) return;
-                            e.preventDefault();
-                            onNavigate(`/v/${encodeURIComponent(vault.vaultId)}`);
-                          }}
-                          className="hover:underline inline-flex items-center gap-1.5 min-h-[44px]"
-                          style={{ color: 'var(--text-primary)' }}
-                        >
-                          <span>{vault.vaultId}</span>
-                        </a>
-                      </td>
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <Badge variant={vault.manifestReady ? 'default' : 'warning'}>
-                          {vault.manifestReady ? 'Ready' : 'Incomplete'}
-                        </Badge>
-                      </td>
-                      <td
-                        className="py-3 px-4 whitespace-nowrap font-mono tabular-nums"
-                        style={{ color: 'var(--text-secondary)' }}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void handleCopyLink(vault.vaultId)}
+                        aria-label={`Copy link for vault ${vault.vaultId}`}
+                        className="min-w-[44px] min-h-[44px]"
                       >
-                        {formatBytes(vault.totalBytes)}
-                      </td>
-                      <td
-                        className="py-3 px-4 whitespace-nowrap tabular-nums"
-                        style={{ color: 'var(--text-secondary)' }}
+                        {copiedId === vault.vaultId ? (
+                          <CheckIcon className="w-4 h-4" />
+                        ) : (
+                          <CopyIcon className="w-4 h-4" />
+                        )}
+                      </Button>
+                      <a
+                        href={`/v/${encodeURIComponent(vault.vaultId)}`}
+                        onClick={(e) => {
+                          if (!shouldInterceptLink(e)) return;
+                          e.preventDefault();
+                          onNavigate(`/v/${encodeURIComponent(vault.vaultId)}`);
+                        }}
+                        aria-label={`Open vault ${vault.vaultId}`}
+                        className={buttonVariants({
+                          variant: 'ghost',
+                          size: 'sm',
+                          className: 'min-w-[44px] min-h-[44px]',
+                        })}
                       >
-                        {formatDate(vault.createdAt)}
-                      </td>
-                      <td
-                        className="py-3 px-4 whitespace-nowrap tabular-nums"
-                        style={{ color: 'var(--text-secondary)' }}
+                        <ExternalLinkIcon className="w-4 h-4" />
+                      </a>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setPendingDeleteId(vault.vaultId)}
+                        aria-label={`Delete vault ${vault.vaultId}`}
+                        className="min-w-[44px] min-h-[44px]"
+                        style={{ color: 'var(--status-danger)' }}
                       >
-                        {formatDate(vault.expiresAt)}
-                      </td>
-                      <td className="py-3 px-4 whitespace-nowrap text-right">
-                        <div className="inline-flex items-center gap-1">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => void handleCopyLink(vault.vaultId)}
-                            aria-label={`Copy link for vault ${vault.vaultId}`}
-                            className="min-w-[44px] min-h-[44px]"
-                          >
-                            {copiedId === vault.vaultId ? (
-                              <CheckIcon className="w-4 h-4" />
-                            ) : (
-                              <CopyIcon className="w-4 h-4" />
-                            )}
-                          </Button>
+                        <TrashIcon className="w-4 h-4" />
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+
+              {/* Desktop table */}
+              <div
+                className="hidden md:block border radius-token overflow-x-auto"
+                style={{
+                  borderColor: 'var(--border-hairline)',
+                  backgroundColor: 'var(--bg-surface)',
+                }}
+              >
+                <table className="w-full text-sm text-left border-collapse">
+                  <caption className="sr-only">Encrypted vaults linked to your account</caption>
+                  <thead>
+                    <tr
+                      className="border-b text-xs uppercase tracking-wide"
+                      style={{
+                        borderColor: 'var(--border-hairline)',
+                        color: 'var(--text-muted)',
+                      }}
+                    >
+                      <th scope="col" className="py-3 px-4 font-medium">
+                        Vault ID
+                      </th>
+                      <th scope="col" className="py-3 px-4 font-medium">
+                        Status
+                      </th>
+                      <th scope="col" className="py-3 px-4 font-medium">
+                        Size
+                      </th>
+                      <th scope="col" className="py-3 px-4 font-medium">
+                        Created
+                      </th>
+                      <th scope="col" className="py-3 px-4 font-medium">
+                        Expires
+                      </th>
+                      <th scope="col" className="py-3 px-4 font-medium text-right">
+                        Actions
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {vaults.map((vault) => (
+                      <tr
+                        key={vault.vaultId}
+                        className="border-b last:border-b-0"
+                        style={{ borderColor: 'var(--border-hairline)' }}
+                      >
+                        <td className="py-3 px-4 font-mono whitespace-nowrap">
                           <a
                             href={`/v/${encodeURIComponent(vault.vaultId)}`}
                             onClick={(e) => {
@@ -408,100 +643,287 @@ export function DashboardPage({
                               e.preventDefault();
                               onNavigate(`/v/${encodeURIComponent(vault.vaultId)}`);
                             }}
-                            aria-label={`Open vault ${vault.vaultId}`}
-                            className={buttonVariants({
-                              variant: 'ghost',
-                              size: 'sm',
-                              className: 'min-w-[44px] min-h-[44px]',
-                            })}
+                            className="hover:underline inline-flex items-center gap-1.5 min-h-[44px]"
+                            style={{ color: 'var(--text-primary)' }}
                           >
-                            <ExternalLinkIcon className="w-4 h-4" />
+                            <span>{vault.vaultId}</span>
                           </a>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setPendingDeleteId(vault.vaultId)}
-                            aria-label={`Delete vault ${vault.vaultId}`}
-                            className="min-w-[44px] min-h-[44px]"
-                            style={{ color: 'var(--status-danger)' }}
-                          >
-                            <TrashIcon className="w-4 h-4" />
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <Badge variant={vault.manifestReady ? 'accent' : 'warning'}>
+                            {vault.manifestReady ? 'Ready' : 'Incomplete'}
+                          </Badge>
+                        </td>
+                        <td
+                          className="py-3 px-4 whitespace-nowrap font-mono tabular-nums"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          {formatBytes(vault.totalBytes)}
+                        </td>
+                        <td
+                          className="py-3 px-4 whitespace-nowrap tabular-nums"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          {formatDate(vault.createdAt)}
+                        </td>
+                        <td
+                          className="py-3 px-4 whitespace-nowrap tabular-nums"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          {formatDate(vault.expiresAt)}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => void handleCopyLink(vault.vaultId)}
+                              aria-label={`Copy link for vault ${vault.vaultId}`}
+                              className="min-w-[44px] min-h-[44px]"
+                            >
+                              {copiedId === vault.vaultId ? (
+                                <CheckIcon className="w-4 h-4" />
+                              ) : (
+                                <CopyIcon className="w-4 h-4" />
+                              )}
+                            </Button>
+                            <a
+                              href={`/v/${encodeURIComponent(vault.vaultId)}`}
+                              onClick={(e) => {
+                                if (!shouldInterceptLink(e)) return;
+                                e.preventDefault();
+                                onNavigate(`/v/${encodeURIComponent(vault.vaultId)}`);
+                              }}
+                              aria-label={`Open vault ${vault.vaultId}`}
+                              className={buttonVariants({
+                                variant: 'ghost',
+                                size: 'sm',
+                                className: 'min-w-[44px] min-h-[44px]',
+                              })}
+                            >
+                              <ExternalLinkIcon className="w-4 h-4" />
+                            </a>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setPendingDeleteId(vault.vaultId)}
+                              aria-label={`Delete vault ${vault.vaultId}`}
+                              className="min-w-[44px] min-h-[44px]"
+                              style={{ color: 'var(--status-danger)' }}
+                            >
+                              <TrashIcon className="w-4 h-4" />
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
+
+          {(providerConfig.passkeysEnabled && providerConfig.webAuthnSupported) ||
+          passkeys.length > 0 ? (
+            <div
+              className="border-t pt-8 mt-8 space-y-4"
+              style={{ borderColor: 'var(--border-hairline)' }}
+            >
+              <div className="space-y-1">
+                <h2 className="text-base font-semibold flex items-center gap-2">
+                  <KeyIcon className="w-4 h-4" />
+                  <span>Passkeys</span>
+                </h2>
+                <p className="text-xs max-w-[60ch]" style={{ color: 'var(--text-secondary)' }}>
+                  Add a passkey to sign in with biometrics or your device PIN without waiting for OAuth redirects. Passkeys never store your vault encryption passphrases.
+                </p>
+              </div>
+
+              {passkeys.length > 0 && (
+                <ul
+                  className="divide-y border radius-token"
+                  style={{
+                    borderColor: 'var(--border-hairline)',
+                    backgroundColor: 'var(--bg-surface)',
+                  }}
+                >
+                  {passkeys.map((pk) => (
+                    <li
+                      key={pk.id}
+                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-medium truncate">{pk.label}</p>
+                        <p
+                          className="text-xs font-mono-tabular"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          Added {formatDate(pk.createdAt)}
+                          {pk.lastUsedAt ? ` · Last used ${formatDate(pk.lastUsedAt)}` : ''}
+                          {pk.backedUp ? ' · Synced' : ''}
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void handleRemovePasskey(pk.id)}
+                        aria-label={`Remove passkey ${pk.label}`}
+                        className="min-w-[44px] min-h-[44px]"
+                        style={{ color: 'var(--status-danger)' }}
+                      >
+                        <TrashIcon className="w-4 h-4" />
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {providerConfig.passkeysEnabled && providerConfig.webAuthnSupported && (
+                <form
+                  onSubmit={(e) => void handleAddPasskey(e)}
+                  className="flex flex-wrap items-center gap-2 max-w-md"
+                >
+                  <label htmlFor="new-passkey-label" className="sr-only">
+                    Passkey label
+                  </label>
+                  <Input
+                    id="new-passkey-label"
+                    type="text"
+                    maxLength={64}
+                    value={passkeyLabel}
+                    disabled={addingPasskey}
+                    onChange={(e) => setPasskeyLabel(e.target.value)}
+                    placeholder="Device name (e.g. Laptop)"
+                    className="flex-1 min-w-[180px]"
+                  />
+                  <Button type="submit" variant="outline" disabled={addingPasskey}>
+                    <KeyIcon className="w-4 h-4" />
+                    {addingPasskey ? 'Adding...' : 'Add Passkey'}
+                  </Button>
+                </form>
+              )}
+            </div>
+          ) : null}
         </section>
-      ) : oauthEnabled ? (
+      ) : (
         <div className="space-y-6">
           <p className="text-sm max-w-[64ch]" style={{ color: 'var(--text-secondary)' }}>
-            Sign in with Google to keep track of vault links created during your session and delete them anytime. Your first sign-in creates your account automatically.
+            Sign in to keep track of vault links you create or link later, and delete them anytime. Signing in with the same verified email across providers links to one account automatically.
           </p>
           <p className="text-sm max-w-[64ch]" style={{ color: 'var(--text-secondary)' }}>
             VaultLink stays zero-knowledge: passphrases, encryption keys, and plaintext filenames are never stored on the server, even when signed in.
           </p>
-          <div className="flex flex-wrap items-center gap-3 pt-2">
-            <a href={getGoogleLoginUrl()} className={buttonVariants()}>
-              Continue with Google
-            </a>
-            <a
-              href="/new"
-              onClick={(e) => {
-                if (!shouldInterceptLink(e)) return;
-                e.preventDefault();
-                onNavigate('/new');
-              }}
-              className={buttonVariants({ variant: 'outline' })}
-            >
-              Continue without account
-            </a>
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-6">
-          <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-            Optional account sign-in lets you keep track of vault links you created while signed in. Google OAuth is not configured in this environment, so accounts are currently disabled.
-          </p>
-          <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-            VaultLink does not store your passphrases or filenames. You can create and open encrypted vaults directly without signing in.
-          </p>
-          <div className="flex flex-wrap items-center gap-3 pt-2">
-            <a
-              href="/new"
-              onClick={(e) => {
-                if (!shouldInterceptLink(e)) return;
-                e.preventDefault();
-                onNavigate('/new');
-              }}
-              className={buttonVariants()}
-            >
-              Create a Vault
-            </a>
-            <a
-              href="/"
-              onClick={(e) => {
-                if (!shouldInterceptLink(e)) return;
-                e.preventDefault();
-                onNavigate('/');
-              }}
-              className={buttonVariants({ variant: 'outline' })}
-            >
-              Back to Overview
-            </a>
-          </div>
+          <AuthOptionsPanel
+            mode="login"
+            providers={providerConfig}
+            notice={authNotice}
+            onNoticeChange={setAuthNotice}
+            onSignedIn={(nextUser, linkedProviders) => {
+              onAuthChange?.(nextUser, linkedProviders);
+              setStatusMessage('Signed in with passkey.');
+            }}
+            onNavigate={onNavigate}
+          />
         </div>
       )}
+
+      <Modal
+        open={linkModalOpen}
+        onClose={closeLinkModal}
+        title="Link existing vault"
+        description="Paste a vault link or ID and enter its passphrase. Your passphrase stays in your browser to derive the edit token and prove ownership."
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={(e) => void handleLinkVaultSubmit(e)} noValidate className="space-y-4">
+          <div className="space-y-1.5">
+            <label htmlFor="link-vault-id" className="block text-sm font-medium">
+              Vault link or ID
+            </label>
+            <Input
+              id="link-vault-id"
+              type="text"
+              autoComplete="off"
+              spellCheck={false}
+              value={linkVaultInput}
+              disabled={linking}
+              onChange={(e) => {
+                setLinkVaultInput(e.target.value);
+                if (linkError) setLinkError(null);
+              }}
+              placeholder="vaultlink-app.pages.dev/v/..."
+              className="font-mono-tabular text-xs"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="link-vault-passphrase" className="block text-sm font-medium">
+              Passphrase
+            </label>
+            <div className="flex items-stretch gap-2">
+              <Input
+                id="link-vault-passphrase"
+                type={showLinkPassphrase ? 'text' : 'password'}
+                autoComplete="current-password"
+                spellCheck={false}
+                value={linkPassphrase}
+                disabled={linking}
+                onChange={(e) => {
+                  setLinkPassphrase(e.target.value);
+                  if (linkError) setLinkError(null);
+                }}
+                placeholder="Enter vault passphrase"
+                className="font-mono-tabular flex-1 min-w-0"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                disabled={linking}
+                onClick={() => setShowLinkPassphrase((v) => !v)}
+                aria-label={showLinkPassphrase ? 'Hide passphrase' : 'Show passphrase'}
+              >
+                {showLinkPassphrase ? (
+                  <EyeOffIcon className="w-4 h-4" />
+                ) : (
+                  <EyeIcon className="w-4 h-4" />
+                )}
+              </Button>
+            </div>
+          </div>
+
+          {turnstileSiteKey && (
+            <TurnstileWidget
+              siteKey={turnstileSiteKey}
+              onToken={handleTurnstileToken}
+              resetKey={turnstileResetKey}
+            />
+          )}
+
+          {linkError && (
+            <p className="text-xs" role="alert" style={{ color: 'var(--status-danger)' }}>
+              {linkError}
+            </p>
+          )}
+
+          <div className="flex items-center justify-end gap-3 pt-2">
+            <Button type="button" variant="outline" onClick={closeLinkModal} disabled={linking}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={linking}>
+              {linking ? 'Verifying...' : 'Link Vault'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       <ConfirmModal
         open={pendingDeleteId !== null}
         title="Delete vault permanently?"
         description={`Vault ${pendingDeleteId ?? ''} and all encrypted blobs will be permanently removed. This cannot be undone.`}
-        confirmLabel="Delete vault"
+        confirmLabel="Delete Vault"
         destructive
         busy={deleting}
         onClose={() => {

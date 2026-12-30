@@ -27,13 +27,14 @@
   - [x] Add Worker integration tests (`tests/worker.test.ts`) covering API CSP, `Content-Length` pre-check, compensating D1 rollback on R2 failure, and cross-vault `fileId` collision `409`.
   - [ ] Add checked-in Playwright E2E suite for CI, enable Turnstile (`VITE_TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY`), bind custom domain + `workers_dev: false`, confirm `03:00 UTC` cron log (`scheduled_cleanup_complete`), and tag `v1.0.0`.
   - [x] Run `npm audit --omit=dev` (0 vulnerabilities after `zod` v4 upgrade), add GitHub Actions CI (`.github/workflows/ci.yml`), and verify production builds.
-- [x] **Optional Google OAuth Dashboard**
-  - [x] Implement `/api/auth/google`, `/api/auth/google/callback`, `/api/auth/logout` (`HttpOnly; Secure; SameSite=Lax`/`SameSite=None` hashed D1 sessions), and `GET /api/dashboard/vaults`.
-  - [x] Replace `/dashboard` placeholder UI with live vault management table (ID, status, size, created, expiry, copy, open, delete) when OAuth is enabled.
+- [x] **Multi-Provider Optional Dashboard & Auth Pages**
+  - [x] Implement `/api/auth/google`, `/api/auth/github`, `/api/auth/email/{request,verify}`, `/api/auth/passkeys/*`, `/api/auth/logout`, `GET /api/dashboard/vaults`, and `POST /api/dashboard/vaults/:id/link`.
+  - [x] Add conflict-free D1 migration `worker/migrations/0002_multi_auth.sql` (`auth_identities`, `email_login_tokens`, `webauthn_credentials`, `webauthn_challenges`) linking verified emails across providers.
+  - [x] Add dedicated prerendered `/login`, `/signup`, and `/forgot-password` pages separating passwordless account access from non-recoverable vault passphrases.
+  - [x] Update `/dashboard` with linked-provider badges, Passkey device management, Link Existing Vault modal, mobile cards, and caution delete modal with hold-to-delete.
 
 ## Later / Parking Lot
 - [x] Client-side "Download All as ZIP" (`fflate`) decrypting files sequentially in browser memory.
-- [ ] Additional third-party OAuth providers (GitHub / Apple) for the optional dashboard.
 - [ ] Chunked streaming AES-GCM encryption if file size caps are raised above 50 MB.
 
 ## Completed (Built in Google AI Studio Prototype)

@@ -29,7 +29,7 @@ export const FAQ_ITEMS: readonly FaqItem[] = [
   {
     question: 'Do I need an account to create or open a vault?',
     answer:
-      'No. You can upload files, encrypt them locally, and share one vault link and passphrase without creating an account. Optional Google sign-in is disabled in this environment.',
+      'No. You can upload files, encrypt them locally, and share one vault link and passphrase without creating an account. Optional Google sign-in is available if you want a dashboard to keep track of vault links, link existing vaults, and delete them anytime.',
   },
   {
     question: 'How long do encrypted vaults stay online?',
@@ -53,6 +53,9 @@ export type AppRoute =
   | { page: 'new' }
   | { page: 'vault'; vaultId: string }
   | { page: 'dashboard' }
+  | { page: 'login' }
+  | { page: 'signup' }
+  | { page: 'forgot-password' }
   | { page: 'privacy' }
   | { page: 'terms' }
   | { page: 'notfound' };
@@ -77,6 +80,9 @@ export const STATIC_ROUTE_SLUGS = new Set([
   '/',
   '/new',
   '/dashboard',
+  '/login',
+  '/signup',
+  '/forgot-password',
   '/privacy',
   '/terms',
 ]);
@@ -99,6 +105,9 @@ export function matchRoute(pathname: string): AppRoute {
   if (normalized === '/') return { page: 'home' };
   if (normalized === '/new') return { page: 'new' };
   if (normalized === '/dashboard') return { page: 'dashboard' };
+  if (normalized === '/login') return { page: 'login' };
+  if (normalized === '/signup') return { page: 'signup' };
+  if (normalized === '/forgot-password') return { page: 'forgot-password' };
   if (normalized === '/privacy') return { page: 'privacy' };
   if (normalized === '/terms') return { page: 'terms' };
   const vaultMatch = normalized.match(/^\/v\/([^/]+)$/);
@@ -167,13 +176,52 @@ export function getRouteMeta(route: AppRoute): RouteMeta {
       return {
         title: 'Account Dashboard | VaultLink',
         description:
-          'Status of optional VaultLink account sign-in. Google OAuth is not configured in this environment; create and open vaults without an account.',
+          'Manage optional VaultLink vaults linked to your account with opaque metadata only. Passphrases and filenames never leave your browser.',
         robots: 'noindex, follow',
         canonicalPath: '/dashboard',
         ogPath: '/dashboard',
         breadcrumbs: [
           { label: 'Home', href: '/' },
           { label: 'Dashboard', href: '/dashboard' },
+        ],
+      };
+    case 'login':
+      return {
+        title: 'Log In | VaultLink',
+        description:
+          'Sign in to VaultLink with Google, GitHub, a passkey, or a one-time email link to manage your optional dashboard.',
+        robots: 'noindex, follow',
+        canonicalPath: '/login',
+        ogPath: '/login',
+        breadcrumbs: [
+          { label: 'Home', href: '/' },
+          { label: 'Log in', href: '/login' },
+        ],
+      };
+    case 'signup':
+      return {
+        title: 'Sign Up | VaultLink',
+        description:
+          'Create an optional passwordless VaultLink account to track and manage encrypted vault links with zero-knowledge privacy.',
+        robots: 'noindex, follow',
+        canonicalPath: '/signup',
+        ogPath: '/signup',
+        breadcrumbs: [
+          { label: 'Home', href: '/' },
+          { label: 'Sign up', href: '/signup' },
+        ],
+      };
+    case 'forgot-password':
+      return {
+        title: 'Account Access & Passphrase Recovery | VaultLink',
+        description:
+          'Recover passwordless VaultLink account access via email link or OAuth. Lost vault encryption passphrases cannot be reset or recovered.',
+        robots: 'noindex, follow',
+        canonicalPath: '/forgot-password',
+        ogPath: '/forgot-password',
+        breadcrumbs: [
+          { label: 'Home', href: '/' },
+          { label: 'Account recovery', href: '/forgot-password' },
         ],
       };
     case 'vault': {

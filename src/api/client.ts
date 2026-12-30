@@ -5,8 +5,10 @@ import {
   type AuthSessionResponse,
   type CommitManifestResponse,
   type CreateVaultResponse,
+  type DashboardVaultSummary,
   type DashboardVaultsResponse,
   type FileDownloadUrlResponse,
+  type PasskeySummary,
   type PresignFileResponse,
   type ProblemDetails,
   type ReportReason,
@@ -163,6 +165,76 @@ export function getGoogleLoginUrl(): string {
   return resolveApiUrl('/api/auth/google');
 }
 
+export function getGitHubLoginUrl(): string {
+  return resolveApiUrl('/api/auth/github');
+}
+
+export async function requestEmailMagicLink(email: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>('/api/auth/email/request', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function getPasskeyLoginOptions(): Promise<{
+  challengeId: string;
+  options: Record<string, unknown>;
+}> {
+  return requestJson<{ challengeId: string; options: Record<string, unknown> }>(
+    '/api/auth/passkeys/login/options',
+    { method: 'POST' }
+  );
+}
+
+export async function verifyPasskeyLogin(
+  challengeId: string,
+  response: Record<string, unknown>
+): Promise<AuthSessionResponse> {
+  return requestJson<AuthSessionResponse>('/api/auth/passkeys/login/verify', {
+    method: 'POST',
+    body: JSON.stringify({ challengeId, response }),
+  });
+}
+
+export async function getPasskeyRegistrationOptions(): Promise<{
+  challengeId: string;
+  options: Record<string, unknown>;
+}> {
+  return requestJson<{ challengeId: string; options: Record<string, unknown> }>(
+    '/api/auth/passkeys/register/options',
+    { method: 'POST' }
+  );
+}
+
+export async function verifyPasskeyRegistration(
+  challengeId: string,
+  response: Record<string, unknown>,
+  label: string
+): Promise<{ passkey: PasskeySummary }> {
+  return requestJson<{ passkey: PasskeySummary }>('/api/auth/passkeys/register/verify', {
+    method: 'POST',
+    body: JSON.stringify({ challengeId, response, label }),
+  });
+}
+
+export async function listPasskeys(): Promise<{ passkeys: PasskeySummary[] }> {
+  return requestJson<{ passkeys: PasskeySummary[] }>('/api/auth/passkeys');
+}
+
+export async function deletePasskey(credentialId: string): Promise<void> {
+  const res = await fetchWithTimeout(
+    `/api/auth/passkeys/${encodeURIComponent(credentialId)}`,
+    {
+      method: 'DELETE',
+      credentials: 'include',
+    },
+    DEFAULT_TIMEOUT_MS
+  );
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+}
+
 export async function getAuthSession(): Promise<AuthSessionResponse> {
   return requestJson<AuthSessionResponse>('/api/auth/me', {}, { retries: 0 });
 }
@@ -183,6 +255,20 @@ export async function logout(): Promise<void> {
 
 export async function getDashboardVaults(): Promise<DashboardVaultsResponse> {
   return requestJson<DashboardVaultsResponse>('/api/dashboard/vaults');
+}
+
+export async function linkVaultToAccount(
+  vaultId: string,
+  editTokenHex: string
+): Promise<{ vault: DashboardVaultSummary }> {
+  return requestJson<{ vault: DashboardVaultSummary }>(
+    `/api/dashboard/vaults/${encodeURIComponent(vaultId)}/link`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'X-Edit-Token': editTokenHex },
+    }
+  );
 }
 
 export async function deleteOwnedVault(vaultId: string): Promise<void> {

@@ -13,6 +13,9 @@ describe('SEO routing and structured data', () => {
     expect(normalizePathname('//Privacy///')).toBe('/privacy');
     expect(normalizePathname('/TERMS/')).toBe('/terms');
     expect(normalizePathname('/Dashboard/')).toBe('/dashboard');
+    expect(normalizePathname('/LOGIN/')).toBe('/login');
+    expect(normalizePathname('/Signup/')).toBe('/signup');
+    expect(normalizePathname('/Forgot-Password/')).toBe('/forgot-password');
     expect(normalizePathname('/')).toBe('/');
     expect(normalizePathname('/v/team-docs/')).toBe('/v/team-docs');
   });
@@ -23,6 +26,9 @@ describe('SEO routing and structured data', () => {
     expect(matchRoute('/privacy')).toEqual({ page: 'privacy' });
     expect(matchRoute('/terms')).toEqual({ page: 'terms' });
     expect(matchRoute('/dashboard')).toEqual({ page: 'dashboard' });
+    expect(matchRoute('/login')).toEqual({ page: 'login' });
+    expect(matchRoute('/signup')).toEqual({ page: 'signup' });
+    expect(matchRoute('/forgot-password')).toEqual({ page: 'forgot-password' });
     expect(matchRoute('/v/team-docs')).toEqual({ page: 'vault', vaultId: 'team-docs' });
     expect(matchRoute('/does-not-exist')).toEqual({ page: 'notfound' });
   });
@@ -33,6 +39,9 @@ describe('SEO routing and structured data', () => {
     expect(getRouteMeta({ page: 'privacy' }).robots).toBe('index, follow');
     expect(getRouteMeta({ page: 'terms' }).robots).toBe('index, follow');
     expect(getRouteMeta({ page: 'dashboard' }).robots).toBe('noindex, follow');
+    expect(getRouteMeta({ page: 'login' }).robots).toBe('noindex, follow');
+    expect(getRouteMeta({ page: 'signup' }).robots).toBe('noindex, follow');
+    expect(getRouteMeta({ page: 'forgot-password' }).robots).toBe('noindex, follow');
 
     const vaultMeta = getRouteMeta({ page: 'vault', vaultId: 'secret-id' });
     expect(vaultMeta.robots).toBe('noindex, nofollow');

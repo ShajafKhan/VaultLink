@@ -94,5 +94,15 @@ export async function runScheduledCleanup(env: Env): Promise<{
     env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(nowIso),
   ]);
 
+  // 5. Expired/used multi-auth tokens and WebAuthn challenges (guarded if migration 0002 is pending)
+  try {
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM email_login_tokens WHERE expires_at_ms <= ? OR used = 1').bind(nowMs),
+      env.DB.prepare('DELETE FROM webauthn_challenges WHERE expires_at_ms <= ? OR used = 1').bind(nowMs),
+    ]);
+  } catch {
+    // Migration 0002 tables not present yet
+  }
+
   return { expiredVaultsPurged, abandonedVaultsPurged, orphanFilesPurged };
 }

@@ -2,30 +2,45 @@ import {
   accessVaultRequestSchema,
   commitManifestRequestSchema,
   createVaultRequestSchema,
+  emailMagicLinkRequestSchema,
   FILE_ID_REGEX,
   MAX_ENCRYPTED_FILE_BYTES,
   MAX_FILE_BYTES,
   MAX_MANIFEST_BYTES,
   MAX_VAULT_BYTES,
+  passkeyLabelSchema,
   presignFileRequestSchema,
   reportVaultRequestSchema,
   VAULT_ID_REGEX,
 } from '../../src/shared/schemas';
 import {
   buildClearCookie,
+  buildGitHubAuthUrl,
+  buildGitHubOAuthStateCookie,
   buildGoogleAuthUrl,
   buildOAuthStateCookie,
+  consumeEmailLoginToken,
+  createEmailLoginToken,
   createSessionCookie,
   destroySession,
+  exchangeGitHubCodeForProfile,
   exchangeGoogleCodeForProfile,
+  generatePkceChallenge,
   getAppBaseUrl,
   getAuthenticatedUser,
+  getGitHubRedirectUri,
   getGoogleRedirectUri,
-  generatePkceChallenge,
+  GITHUB_OAUTH_COOKIE_NAME,
+  isEmailAuthConfigured,
+  isGitHubOAuthConfigured,
   isGoogleOAuthConfigured,
+  listUserAuthProviders,
   OAUTH_COOKIE_NAME,
+  parseGitHubOAuthStateCookie,
   parseOAuthStateCookie,
+  sendMagicLinkEmail,
   upsertGoogleUser,
+  upsertIdentityUser,
   verifyOAuthState,
 } from './auth';
 import { purgeVault, runScheduledCleanup } from './cleanup';
@@ -39,6 +54,15 @@ import {
   verifyEditToken,
 } from './crypto';
 import type { Env } from './env';
+import {
+  createPasskeyAuthOptions,
+  createPasskeyRegistrationOptions,
+  deleteUserPasskey,
+  isPasskeysEnabled,
+  listUserPasskeys,
+  verifyAndSavePasskeyRegistration,
+  verifyPasskeyAuthentication,
+} from './passkeys';
 
 const TOKEN_TTL_MS = 5 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -344,6 +368,9 @@ async function handleRequest(
         turnstileEnabled,
         turnstileSiteKey: turnstileEnabled ? turnstileSiteKey : null,
         googleOAuthEnabled: isGoogleOAuthConfigured(env),
+        githubOAuthEnabled: isGitHubOAuthConfigured(env),
+        emailAuthEnabled: isEmailAuthConfigured(env),
+        passkeysEnabled: isPasskeysEnabled(request, env),
         maxFileBytes: MAX_FILE_BYTES,
         maxVaultBytes: MAX_VAULT_BYTES,
       },
@@ -452,10 +479,12 @@ async function handleRequest(
   // GET /api/auth/me
   if (method === 'GET' && pathname === '/api/auth/me') {
     const user = await getAuthenticatedUser(request, env);
+    const providers = user ? await listUserAuthProviders(env, user.id) : [];
     return jsonResponse(
       {
         authenticated: user !== null,
         user: user ? { id: user.id, email: user.email, createdAt: user.created_at } : null,
+        providers,
       },
       200,
       headers
@@ -479,6 +508,507 @@ async function handleRequest(
     const cleared = await destroySession(request, env);
     headers.append('Set-Cookie', cleared);
     return new Response(null, { status: 204, headers });
+  }
+
+  // GET /api/auth/github
+  if (method === 'GET' && pathname === '/api/auth/github') {
+    if (!(await checkRateLimit(env, `oauth-start:${ip}`, 30, 15 * 60 * 1000))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        429,
+        'rate-limited',
+        'Too many requests',
+        'Please wait before trying to sign in again.'
+      );
+    }
+    if (!isGitHubOAuthConfigured(env)) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        503,
+        'oauth-unconfigured',
+        'Sign-in unavailable',
+        'GitHub OAuth is not configured in this environment.'
+      );
+    }
+    const state = generateOpaqueToken();
+    const redirectUri = getGitHubRedirectUri(request, env);
+    const authUrl = buildGitHubAuthUrl({
+      clientId: env.GITHUB_CLIENT_ID!.trim(),
+      redirectUri,
+      state,
+    });
+
+    headers.append('Set-Cookie', buildGitHubOAuthStateCookie(request, env, state));
+    headers.set('Location', authUrl);
+    return new Response(null, { status: 302, headers });
+  }
+
+  // GET /api/auth/github/callback
+  if (method === 'GET' && pathname === '/api/auth/github/callback') {
+    const appBase = getAppBaseUrl(request, env);
+    const clearCookie = buildClearCookie(request, env, GITHUB_OAUTH_COOKIE_NAME);
+    const failRedirect = (reason: string) => {
+      headers.append('Set-Cookie', clearCookie);
+      headers.set('Location', `${appBase}/dashboard?auth_error=${encodeURIComponent(reason)}`);
+      return new Response(null, { status: 302, headers });
+    };
+
+    if (!(await checkRateLimit(env, `oauth-callback:${ip}`, 30, 15 * 60 * 1000))) {
+      return failRedirect('rate_limited');
+    }
+    if (!isGitHubOAuthConfigured(env)) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        503,
+        'oauth-unconfigured',
+        'Sign-in unavailable',
+        'GitHub OAuth is not configured in this environment.'
+      );
+    }
+
+    if (url.searchParams.get('error')) {
+      return failRedirect('access_denied');
+    }
+
+    const code = url.searchParams.get('code')?.trim();
+    const returnedState = url.searchParams.get('state')?.trim() ?? null;
+    const savedState = parseGitHubOAuthStateCookie(request);
+    if (!code || !savedState || !verifyOAuthState(savedState, returnedState)) {
+      return failRedirect('invalid_state');
+    }
+
+    const redirectUri = getGitHubRedirectUri(request, env);
+    const profile = await exchangeGitHubCodeForProfile({
+      clientId: env.GITHUB_CLIENT_ID!.trim(),
+      clientSecret: env.GITHUB_CLIENT_SECRET!.trim(),
+      code,
+      redirectUri,
+    });
+    if (!profile) {
+      return failRedirect('exchange_failed');
+    }
+
+    const user = await upsertIdentityUser(env, 'github', profile.id, profile.email);
+    const sessionCookie = await createSessionCookie(request, env, user.id);
+
+    headers.append('Set-Cookie', clearCookie);
+    headers.append('Set-Cookie', sessionCookie);
+    headers.set('Location', `${appBase}/dashboard`);
+    return new Response(null, { status: 302, headers });
+  }
+
+  // POST /api/auth/email/request
+  if (method === 'POST' && pathname === '/api/auth/email/request') {
+    const allowed = resolveAllowedOrigin(env);
+    if (allowed && origin && origin !== allowed) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        403,
+        'forbidden',
+        'Invalid origin',
+        'Cross-site sign-in request rejected.'
+      );
+    }
+    if (!(await checkRateLimit(env, `email-auth:${ip}`, 10, 15 * 60 * 1000))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        429,
+        'rate-limited',
+        'Too many requests',
+        'Please wait before requesting another sign-in link.'
+      );
+    }
+    if (!isEmailAuthConfigured(env)) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        503,
+        'email-auth-unconfigured',
+        'Email sign-in unavailable',
+        'Email magic-link sign-in is not configured in this environment.'
+      );
+    }
+
+    const bodyRes = await parseJsonBody(request);
+    if (!bodyRes.ok) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        bodyRes.status,
+        bodyRes.status === 413 ? 'payload-too-large' : 'invalid-json',
+        bodyRes.title,
+        bodyRes.detail
+      );
+    }
+    const parsed = emailMagicLinkRequestSchema.safeParse(bodyRes.data);
+    if (!parsed.success) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        400,
+        'invalid-request',
+        'Invalid email',
+        parsed.error.issues[0]?.message ?? 'Enter a valid email address.'
+      );
+    }
+
+    const emailHash = await sha256Hex(parsed.data.email);
+    if (!(await checkRateLimit(env, `email-auth-addr:${emailHash}`, 5, 15 * 60 * 1000))) {
+      return jsonResponse({ ok: true }, 200, headers);
+    }
+
+    const rawToken = await createEmailLoginToken(env, parsed.data.email);
+    const verifyUrl = `${new URL(request.url).origin}/api/auth/email/verify?token=${encodeURIComponent(rawToken)}`;
+    const sent = await sendMagicLinkEmail({
+      apiKey: env.RESEND_API_KEY!.trim(),
+      from: env.AUTH_EMAIL_FROM!.trim(),
+      to: parsed.data.email,
+      verifyUrl,
+    });
+    if (!sent) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        502,
+        'email-delivery-failed',
+        'Could not send email',
+        'Unable to deliver the sign-in link right now. Please try again later.'
+      );
+    }
+
+    return jsonResponse({ ok: true }, 200, headers);
+  }
+
+  // GET /api/auth/email/verify
+  if (method === 'GET' && pathname === '/api/auth/email/verify') {
+    const appBase = getAppBaseUrl(request, env);
+    const failRedirect = (reason: string) => {
+      headers.set('Location', `${appBase}/dashboard?auth_error=${encodeURIComponent(reason)}`);
+      return new Response(null, { status: 302, headers });
+    };
+
+    if (!(await checkRateLimit(env, `email-verify:${ip}`, 30, 15 * 60 * 1000))) {
+      return failRedirect('rate_limited');
+    }
+
+    const rawToken = url.searchParams.get('token')?.trim() ?? '';
+    const email = await consumeEmailLoginToken(env, rawToken);
+    if (!email) {
+      return failRedirect('email_link_invalid');
+    }
+
+    const user = await upsertIdentityUser(env, 'email', email, email);
+    const sessionCookie = await createSessionCookie(request, env, user.id);
+    headers.append('Set-Cookie', sessionCookie);
+    headers.set('Location', `${appBase}/dashboard`);
+    return new Response(null, { status: 302, headers });
+  }
+
+  // GET /api/auth/passkeys
+  if (method === 'GET' && pathname === '/api/auth/passkeys') {
+    const user = await getAuthenticatedUser(request, env);
+    if (!user) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        401,
+        'unauthorized',
+        'Authentication required',
+        'Sign in to manage passkeys.'
+      );
+    }
+    const passkeys = await listUserPasskeys(env, user.id);
+    return jsonResponse({ passkeys }, 200, headers);
+  }
+
+  // POST /api/auth/passkeys/register/options
+  if (method === 'POST' && pathname === '/api/auth/passkeys/register/options') {
+    const allowed = resolveAllowedOrigin(env);
+    if (allowed && origin && origin !== allowed) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        403,
+        'forbidden',
+        'Invalid origin',
+        'Cross-site passkey request rejected.'
+      );
+    }
+    const user = await getAuthenticatedUser(request, env);
+    if (!user) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        401,
+        'unauthorized',
+        'Authentication required',
+        'Sign in to register a passkey.'
+      );
+    }
+    if (!isPasskeysEnabled(request, env)) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        503,
+        'passkeys-unavailable',
+        'Passkeys unavailable',
+        'Passkeys require a secure HTTPS or localhost origin.'
+      );
+    }
+    const data = await createPasskeyRegistrationOptions(request, env, user);
+    return jsonResponse(data, 200, headers);
+  }
+
+  // POST /api/auth/passkeys/register/verify
+  if (method === 'POST' && pathname === '/api/auth/passkeys/register/verify') {
+    const allowed = resolveAllowedOrigin(env);
+    if (allowed && origin && origin !== allowed) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        403,
+        'forbidden',
+        'Invalid origin',
+        'Cross-site passkey request rejected.'
+      );
+    }
+    const user = await getAuthenticatedUser(request, env);
+    if (!user) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        401,
+        'unauthorized',
+        'Authentication required',
+        'Sign in to register a passkey.'
+      );
+    }
+    const bodyRes = await parseJsonBody(request, 64 * 1024);
+    if (!bodyRes.ok) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        bodyRes.status,
+        bodyRes.status === 413 ? 'payload-too-large' : 'invalid-json',
+        bodyRes.title,
+        bodyRes.detail
+      );
+    }
+    const payload = bodyRes.data as {
+      challengeId?: string;
+      response?: unknown;
+      label?: string;
+    };
+    const labelParsed = passkeyLabelSchema.safeParse({
+      label: payload.label?.trim() || 'Passkey',
+    });
+    if (!payload.challengeId || !payload.response || !labelParsed.success) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        400,
+        'invalid-request',
+        'Invalid passkey payload',
+        'Missing challengeId, registration response, or valid label.'
+      );
+    }
+    const result = await verifyAndSavePasskeyRegistration({
+      request,
+      env,
+      user,
+      challengeId: payload.challengeId,
+      response: payload.response as Parameters<typeof verifyAndSavePasskeyRegistration>[0]['response'],
+      label: labelParsed.data.label,
+    });
+    if (!result.ok) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        400,
+        'passkey-verification-failed',
+        'Verification failed',
+        result.detail
+      );
+    }
+    return jsonResponse({ passkey: result.passkey }, 201, headers);
+  }
+
+  // DELETE /api/auth/passkeys/:id
+  const deletePasskeyMatch = pathname.match(/^\/api\/auth\/passkeys\/([^/]+)$/);
+  if (method === 'DELETE' && deletePasskeyMatch) {
+    const allowed = resolveAllowedOrigin(env);
+    if (allowed && origin && origin !== allowed) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        403,
+        'forbidden',
+        'Invalid origin',
+        'Cross-site passkey delete rejected.'
+      );
+    }
+    const user = await getAuthenticatedUser(request, env);
+    if (!user) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        401,
+        'unauthorized',
+        'Authentication required',
+        'Sign in to manage passkeys.'
+      );
+    }
+    const credId = safeDecodeURIComponent(deletePasskeyMatch[1]);
+    const deleted = await deleteUserPasskey(env, user.id, credId);
+    if (!deleted) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'passkey-not-found',
+        'Passkey not found',
+        'The requested passkey does not exist on your account.'
+      );
+    }
+    return new Response(null, { status: 204, headers });
+  }
+
+  // POST /api/auth/passkeys/login/options
+  if (method === 'POST' && pathname === '/api/auth/passkeys/login/options') {
+    if (!(await checkRateLimit(env, `passkey-login:${ip}`, 30, 15 * 60 * 1000))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        429,
+        'rate-limited',
+        'Too many requests',
+        'Please wait before trying to sign in again.'
+      );
+    }
+    if (!isPasskeysEnabled(request, env)) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        503,
+        'passkeys-unavailable',
+        'Passkeys unavailable',
+        'Passkeys require a secure HTTPS or localhost origin.'
+      );
+    }
+    const data = await createPasskeyAuthOptions(request, env);
+    return jsonResponse(data, 200, headers);
+  }
+
+  // POST /api/auth/passkeys/login/verify
+  if (method === 'POST' && pathname === '/api/auth/passkeys/login/verify') {
+    const allowed = resolveAllowedOrigin(env);
+    if (allowed && origin && origin !== allowed) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        403,
+        'forbidden',
+        'Invalid origin',
+        'Cross-site passkey sign-in rejected.'
+      );
+    }
+    if (!(await checkRateLimit(env, `passkey-login-verify:${ip}`, 30, 15 * 60 * 1000))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        429,
+        'rate-limited',
+        'Too many requests',
+        'Please wait before trying to sign in again.'
+      );
+    }
+    const bodyRes = await parseJsonBody(request, 64 * 1024);
+    if (!bodyRes.ok) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        bodyRes.status,
+        bodyRes.status === 413 ? 'payload-too-large' : 'invalid-json',
+        bodyRes.title,
+        bodyRes.detail
+      );
+    }
+    const payload = bodyRes.data as { challengeId?: string; response?: unknown };
+    if (!payload.challengeId || !payload.response) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        400,
+        'invalid-request',
+        'Invalid passkey payload',
+        'Missing challengeId or authentication response.'
+      );
+    }
+    const result = await verifyPasskeyAuthentication({
+      request,
+      env,
+      challengeId: payload.challengeId,
+      response: payload.response as Parameters<typeof verifyPasskeyAuthentication>[0]['response'],
+    });
+    if (!result.ok) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        401,
+        'passkey-verification-failed',
+        'Sign-in failed',
+        result.detail
+      );
+    }
+    const sessionCookie = await createSessionCookie(request, env, result.user.id);
+    headers.append('Set-Cookie', sessionCookie);
+    const providers = await listUserAuthProviders(env, result.user.id);
+    return jsonResponse(
+      {
+        authenticated: true,
+        user: {
+          id: result.user.id,
+          email: result.user.email,
+          createdAt: result.user.created_at,
+        },
+        providers,
+      },
+      200,
+      headers
+    );
   }
 
   // GET /api/dashboard/vaults
@@ -542,6 +1072,153 @@ async function handleRequest(
       headers
     );
   }
+
+  // POST /api/dashboard/vaults/:id/link
+  const linkVaultMatch = pathname.match(/^\/api\/dashboard\/vaults\/([^/]+)\/link$/);
+  if (method === 'POST' && linkVaultMatch) {
+    if (!(await checkRateLimit(env, `vault-link:${ip}`, 30, 15 * 60 * 1000))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        429,
+        'rate-limited',
+        'Too many requests',
+        'Please wait before linking another vault.'
+      );
+    }
+
+    const allowed = resolveAllowedOrigin(env);
+    if (allowed && origin && origin !== allowed) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        403,
+        'forbidden',
+        'Invalid origin',
+        'Cross-site vault link request rejected.'
+      );
+    }
+
+    const user = await getAuthenticatedUser(request, env);
+    if (!user) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        401,
+        'unauthorized',
+        'Authentication required',
+        'Sign in to link a vault to your account.'
+      );
+    }
+
+    const vaultId = safeDecodeURIComponent(linkVaultMatch[1]);
+    if (!VAULT_ID_REGEX.test(vaultId)) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'vault-not-found',
+        'Vault not found',
+        'No vault exists at this address.'
+      );
+    }
+
+    const vault = await env.DB.prepare(
+      `SELECT id, owner_user_id, edit_token_hash, total_bytes, manifest_version, manifest_ready, expires_at, created_at
+       FROM vaults
+       WHERE id = ?`
+    )
+      .bind(vaultId)
+      .first<
+        Pick<
+          VaultRow,
+          | 'id'
+          | 'owner_user_id'
+          | 'edit_token_hash'
+          | 'total_bytes'
+          | 'manifest_version'
+          | 'manifest_ready'
+          | 'expires_at'
+          | 'created_at'
+        >
+      >();
+
+    if (!vault || isExpired(vault.expires_at)) {
+      if (vault) await purgeVault(env, vault.id);
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'vault-not-found',
+        'Vault not found',
+        'This vault does not exist, was deleted, or has expired.'
+      );
+    }
+
+    if (!(await verifyEditToken(request.headers.get('X-Edit-Token'), vault.edit_token_hash))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        403,
+        'forbidden',
+        'Invalid passphrase',
+        'Could not verify ownership of this vault. Check the passphrase and try again.'
+      );
+    }
+
+    if (vault.owner_user_id && vault.owner_user_id !== user.id) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        409,
+        'already-linked',
+        'Vault already linked',
+        'This vault is already linked to another account.'
+      );
+    }
+
+    if (!vault.owner_user_id) {
+      const updated = await env.DB.prepare(
+        'UPDATE vaults SET owner_user_id = ? WHERE id = ? AND owner_user_id IS NULL'
+      )
+        .bind(user.id, vault.id)
+        .run();
+      if ((updated.meta.changes ?? 0) === 0) {
+        return problemResponse(
+          request,
+          headers,
+          requestId,
+          409,
+          'already-linked',
+          'Vault already linked',
+          'This vault is already linked to another account.'
+        );
+      }
+    }
+
+    return jsonResponse(
+      {
+        vault: {
+          vaultId: vault.id,
+          totalBytes: vault.total_bytes,
+          manifestVersion: vault.manifest_version,
+          manifestReady: vault.manifest_ready === 1,
+          expiresAt: vault.expires_at,
+          createdAt: vault.created_at,
+        },
+      },
+      200,
+      headers
+    );
+  }
+
 
   // PUT /api/blob/upload/:token
   const blobUploadMatch = pathname.match(/^\/api\/blob\/upload\/([^/]+)$/);

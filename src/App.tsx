@@ -6,7 +6,7 @@ import { FolderLockIcon, MoonIcon, SunIcon } from './components/Icons';
 import { ElasticScrollWrapper } from './components/ui/elastic-scroll-wrapper';
 import { Skeleton } from './components/ui/skeleton';
 import { HomePage } from './pages/HomePage';
-import type { AuthUser } from './shared/schemas';
+import type { AuthProvider, AuthUser } from './shared/schemas';
 import {
   type AppRoute,
   buildStructuredData,
@@ -22,6 +22,12 @@ const loadCreateVaultPage = () =>
   import('./pages/CreateVaultPage').then((m) => ({ default: m.CreateVaultPage }));
 const loadDashboardPage = () =>
   import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }));
+const loadLoginPage = () =>
+  import('./pages/AuthPages').then((m) => ({ default: m.LoginPage }));
+const loadSignupPage = () =>
+  import('./pages/AuthPages').then((m) => ({ default: m.SignupPage }));
+const loadForgotPasswordPage = () =>
+  import('./pages/AuthPages').then((m) => ({ default: m.ForgotPasswordPage }));
 const loadPrivacyPage = () =>
   import('./pages/LegalPages').then((m) => ({ default: m.PrivacyPage }));
 const loadTermsPage = () =>
@@ -33,6 +39,9 @@ const loadVaultPage = () =>
 
 const CreateVaultPage = lazy(loadCreateVaultPage);
 const DashboardPage = lazy(loadDashboardPage);
+const LoginPage = lazy(loadLoginPage);
+const SignupPage = lazy(loadSignupPage);
+const ForgotPasswordPage = lazy(loadForgotPasswordPage);
 const PrivacyPage = lazy(loadPrivacyPage);
 const TermsPage = lazy(loadTermsPage);
 const NotFoundPage = lazy(loadNotFoundPage);
@@ -45,6 +54,12 @@ export function preloadRouteChunk(pathname: string): Promise<unknown> {
       return loadCreateVaultPage();
     case 'dashboard':
       return loadDashboardPage();
+    case 'login':
+      return loadLoginPage();
+    case 'signup':
+      return loadSignupPage();
+    case 'forgot-password':
+      return loadForgotPasswordPage();
     case 'privacy':
       return loadPrivacyPage();
     case 'terms':
@@ -207,48 +222,46 @@ export function AppShell({
               <span>VaultLink</span>
             </a>
 
-            {isSignedIn && (
-              <nav
-                aria-label="Primary navigation"
-                className="flex items-center gap-3 sm:gap-6 text-sm"
+            <nav
+              aria-label="Primary navigation"
+              className="flex items-center gap-3 sm:gap-6 text-sm"
+            >
+              <a
+                href="/new"
+                onClick={(e) => {
+                  if (!shouldInterceptLink(e)) return;
+                  e.preventDefault();
+                  onNavigate('/new');
+                }}
+                aria-current={route.page === 'new' ? 'page' : undefined}
+                className={`btn-transition whitespace-nowrap shrink-0 min-h-[44px] inline-flex items-center ${
+                  route.page === 'new' ? 'nav-link-active font-medium' : 'hover:underline'
+                }`}
+                style={{
+                  color: route.page === 'new' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                }}
               >
-                <a
-                  href="/new"
-                  onClick={(e) => {
-                    if (!shouldInterceptLink(e)) return;
-                    e.preventDefault();
-                    onNavigate('/new');
-                  }}
-                  aria-current={route.page === 'new' ? 'page' : undefined}
-                  className={`btn-transition whitespace-nowrap shrink-0 min-h-[44px] inline-flex items-center ${
-                    route.page === 'new' ? 'nav-link-active font-medium' : 'hover:underline'
-                  }`}
-                  style={{
-                    color: route.page === 'new' ? 'var(--text-primary)' : 'var(--text-secondary)',
-                  }}
-                >
-                  New Vault
-                </a>
-                <a
-                  href="/dashboard"
-                  onClick={(e) => {
-                    if (!shouldInterceptLink(e)) return;
-                    e.preventDefault();
-                    onNavigate('/dashboard');
-                  }}
-                  aria-current={route.page === 'dashboard' ? 'page' : undefined}
-                  className={`btn-transition whitespace-nowrap shrink-0 min-h-[44px] inline-flex items-center ${
-                    route.page === 'dashboard' ? 'nav-link-active font-medium' : 'hover:underline'
-                  }`}
-                  style={{
-                    color:
-                      route.page === 'dashboard' ? 'var(--text-primary)' : 'var(--text-secondary)',
-                  }}
-                >
-                  Dashboard
-                </a>
-              </nav>
-            )}
+                New Vault
+              </a>
+              <a
+                href="/dashboard"
+                onClick={(e) => {
+                  if (!shouldInterceptLink(e)) return;
+                  e.preventDefault();
+                  onNavigate('/dashboard');
+                }}
+                aria-current={route.page === 'dashboard' ? 'page' : undefined}
+                className={`btn-transition whitespace-nowrap shrink-0 min-h-[44px] inline-flex items-center ${
+                  route.page === 'dashboard' ? 'nav-link-active font-medium' : 'hover:underline'
+                }`}
+                style={{
+                  color:
+                    route.page === 'dashboard' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                }}
+              >
+                {isSignedIn ? 'Dashboard' : 'Sign up / Log in'}
+              </a>
+            </nav>
 
             <div className="flex items-center shrink-0">
               <button
@@ -365,6 +378,7 @@ export function App({ initialPath }: AppProps = {}) {
   });
   const [theme, setTheme] = useState<Theme>('dark');
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [authProviders, setAuthProviders] = useState<AuthProvider[]>([]);
   const [authChecked, setAuthChecked] = useState(false);
 
   const route = matchRoute(pathname);
@@ -377,10 +391,14 @@ export function App({ initialPath }: AppProps = {}) {
     let active = true;
     getAuthSession()
       .then((res) => {
-        if (active) setUser(res.authenticated ? res.user : null);
+        if (!active) return;
+        setUser(res.authenticated ? res.user : null);
+        setAuthProviders(res.authenticated ? (res.providers ?? []) : []);
       })
       .catch(() => {
-        if (active) setUser(null);
+        if (!active) return;
+        setUser(null);
+        setAuthProviders([]);
       })
       .finally(() => {
         if (active) setAuthChecked(true);
@@ -416,6 +434,18 @@ export function App({ initialPath }: AppProps = {}) {
     }
   }, []);
 
+  const handleAuthChange = useCallback(
+    (nextUser: AuthUser | null, nextProviders?: AuthProvider[]) => {
+      setUser(nextUser);
+      if (!nextUser) {
+        setAuthProviders([]);
+      } else if (nextProviders) {
+        setAuthProviders(nextProviders);
+      }
+    },
+    []
+  );
+
   function toggleTheme() {
     const next: Theme = theme === 'dark' ? 'light' : 'dark';
     setTheme(next);
@@ -450,11 +480,19 @@ export function App({ initialPath }: AppProps = {}) {
           {route.page === 'dashboard' && (
             <DashboardPage
               user={user}
+              providers={authProviders}
               authChecked={authChecked}
-              onAuthChange={setUser}
+              onAuthChange={handleAuthChange}
               onNavigate={navigate}
             />
           )}
+          {route.page === 'login' && (
+            <LoginPage user={user} onAuthChange={handleAuthChange} onNavigate={navigate} />
+          )}
+          {route.page === 'signup' && (
+            <SignupPage user={user} onAuthChange={handleAuthChange} onNavigate={navigate} />
+          )}
+          {route.page === 'forgot-password' && <ForgotPasswordPage onNavigate={navigate} />}
           {route.page === 'privacy' && <PrivacyPage onNavigate={navigate} />}
           {route.page === 'terms' && <TermsPage onNavigate={navigate} />}
           {route.page === 'notfound' && <NotFoundPage onNavigate={navigate} />}

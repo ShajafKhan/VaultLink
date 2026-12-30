@@ -65,6 +65,15 @@ interface TokenRec {
 function createMockEnv(options?: { failNextManifestPut?: boolean; envOverrides?: Partial<Env> }) {
   const vaults = new Map<string, VaultRec>();
   const users = new Map<string, UserRec>();
+  const identities = new Map<
+    string,
+    { id: string; user_id: string; provider: string; provider_user_id: string; email: string | null; created_at: string }
+  >();
+  const emailTokens = new Map<string, { token_hash: string; email: string; expires_at_ms: number; used: number; created_at: string }>();
+  const challenges = new Map<
+    string,
+    { id: string; challenge: string; kind: string; user_id: string | null; expires_at_ms: number; used: number }
+  >();
   const sessions = new Map<string, SessionRec>();
   const files = new Map<string, FileRec>();
   const tokens = new Map<string, TokenRec>();
@@ -80,6 +89,68 @@ function createMockEnv(options?: { failNextManifestPut?: boolean; envOverrides?:
         const [id, google_sub, email, created_at] = params as string[];
         users.set(id, { id, google_sub, email, created_at });
         return { success: true, meta: { changes: 1 } } as D1Result;
+      }
+
+      if (normalized.startsWith('INSERT OR IGNORE INTO auth_identities') || normalized.startsWith('INSERT INTO auth_identities')) {
+        const [id, user_id, provider, provider_user_id, email, created_at] = params as [
+          string,
+          string,
+          string,
+          string,
+          string | null,
+          string | undefined,
+        ];
+        const key = `${provider}:${provider_user_id}`;
+        if (!identities.has(key)) {
+          identities.set(key, {
+            id,
+            user_id,
+            provider,
+            provider_user_id,
+            email,
+            created_at: created_at ?? new Date().toISOString(),
+          });
+          return { success: true, meta: { changes: 1 } } as D1Result;
+        }
+        return { success: true, meta: { changes: 0 } } as D1Result;
+      }
+
+      if (normalized.startsWith('INSERT INTO email_login_tokens')) {
+        const [token_hash, email, expires_at_ms, created_at] = params as [string, string, number, string];
+        emailTokens.set(token_hash, { token_hash, email, expires_at_ms, used: 0, created_at });
+        return { success: true, meta: { changes: 1 } } as D1Result;
+      }
+
+      if (normalized.startsWith('UPDATE email_login_tokens SET used = 1')) {
+        const [token_hash, nowMs] = params as [string, number];
+        const rec = emailTokens.get(token_hash);
+        if (rec && rec.used === 0 && rec.expires_at_ms > nowMs) {
+          rec.used = 1;
+          return { success: true, meta: { changes: 1 } } as D1Result;
+        }
+        return { success: true, meta: { changes: 0 } } as D1Result;
+      }
+
+      if (normalized.startsWith('INSERT INTO webauthn_challenges')) {
+        const [id, challenge, kind, user_id, expires_at_ms] = params as [
+          string,
+          string,
+          string,
+          string | null,
+          number,
+        ];
+        challenges.set(id, { id, challenge, kind, user_id, expires_at_ms, used: 0 });
+        return { success: true, meta: { changes: 1 } } as D1Result;
+      }
+
+      if (normalized.startsWith('UPDATE vaults SET owner_user_id = ? WHERE id = ? AND owner_user_id IS NULL')) {
+        const [owner_user_id, id] = params as [string, string];
+        const rec = vaults.get(id);
+        if (rec && !rec.owner_user_id) {
+          rec.owner_user_id = owner_user_id;
+          return { success: true, meta: { changes: 1 } } as D1Result;
+        }
+        return { success: true, meta: { changes: 0 } } as D1Result;
       }
 
       if (normalized.startsWith('UPDATE users SET email = ? WHERE id = ?')) {
@@ -313,12 +384,41 @@ function createMockEnv(options?: { failNextManifestPut?: boolean; envOverrides?:
         }
         return null;
       }
+      if (normalized.startsWith('SELECT id, email, created_at FROM users WHERE LOWER(email) = LOWER(?)')) {
+        const [email] = params as [string];
+        for (const u of users.values()) {
+          if (u.email.toLowerCase() === email.toLowerCase()) {
+            return { id: u.id, email: u.email, created_at: u.created_at } as T;
+          }
+        }
+        return null;
+      }
+      if (normalized.includes('FROM auth_identities ai INNER JOIN users u')) {
+        const [provider, providerUserId] = params as [string, string];
+        const ident = identities.get(`${provider}:${providerUserId}`);
+        if (!ident) return null;
+        const u = users.get(ident.user_id);
+        return u ? ({ id: u.id, email: u.email, created_at: u.created_at } as T) : null;
+      }
+      if (normalized.startsWith('SELECT token_hash, email, expires_at_ms, used FROM email_login_tokens')) {
+        const [token_hash] = params as [string];
+        const rec = emailTokens.get(token_hash);
+        return rec ? ({ ...rec } as T) : null;
+      }
+      if (normalized.startsWith('SELECT COUNT(*) AS count FROM webauthn_credentials')) {
+        return { count: 0 } as T;
+      }
       if (normalized.includes('FROM sessions s INNER JOIN users u')) {
         const [sessionIdHash, nowIso] = params as [string, string];
         const s = sessions.get(sessionIdHash);
         if (!s || s.expires_at <= nowIso) return null;
         const u = users.get(s.user_id);
         return u ? ({ id: u.id, email: u.email, created_at: u.created_at } as T) : null;
+      }
+      if (normalized.startsWith('SELECT id, owner_user_id, edit_token_hash, total_bytes')) {
+        const [id] = params as [string];
+        const rec = vaults.get(id);
+        return rec ? ({ ...rec } as T) : null;
       }
       if (normalized.startsWith('SELECT id, owner_user_id, edit_token_hash FROM vaults WHERE id = ?')) {
         const [id] = params as [string];
@@ -360,6 +460,18 @@ function createMockEnv(options?: { failNextManifestPut?: boolean; envOverrides?:
     };
 
     const execAll = <T>(): D1Result<T> => {
+      if (normalized.startsWith('SELECT DISTINCT provider FROM auth_identities WHERE user_id = ?')) {
+        const [userId] = params as [string];
+        const set = new Set<string>();
+        for (const ident of identities.values()) {
+          if (ident.user_id === userId) set.add(ident.provider);
+        }
+        return {
+          success: true,
+          results: [...set].map((provider) => ({ provider })) as T[],
+          meta: { changes: 0 },
+        } as D1Result<T>;
+      }
       if (normalized.startsWith('SELECT id, total_bytes, manifest_version, manifest_ready, expires_at, created_at FROM vaults WHERE owner_user_id = ?')) {
         const [ownerId, nowIso] = params as [string, string];
         const rows = [...vaults.values()]
@@ -447,6 +559,9 @@ function createMockEnv(options?: { failNextManifestPut?: boolean; envOverrides?:
     env,
     vaults,
     users,
+    identities,
+    emailTokens,
+    challenges,
     sessions,
     files,
     tokens,
@@ -908,6 +1023,233 @@ describe('Cloudflare Worker hardening', () => {
       );
       expect(logoutRes.status).toBe(204);
       expect(mock.sessions.size).toBe(0);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('links an existing vault to a signed-in account with X-Edit-Token and rejects unauthorized/conflicting links', async () => {
+    const mock = createMockEnv();
+    const guestVault = await createSeededVault(mock.env, 'guest-vault-passphrase-1');
+
+    // Seed two signed-in users
+    const userA = { id: 'user-a', google_sub: 'sub-a', email: 'a@example.com', created_at: new Date().toISOString() };
+    const userB = { id: 'user-b', google_sub: 'sub-b', email: 'b@example.com', created_at: new Date().toISOString() };
+    mock.users.set(userA.id, userA);
+    mock.users.set(userB.id, userB);
+    const tokA = 'raw-session-token-a-123456';
+    const tokB = 'raw-session-token-b-123456';
+    const future = new Date(Date.now() + 86_400_000).toISOString();
+    const { sha256Hex } = await import('../worker/src/crypto');
+    mock.sessions.set(await sha256Hex(tokA), { id: await sha256Hex(tokA), user_id: userA.id, expires_at: future });
+    mock.sessions.set(await sha256Hex(tokB), { id: await sha256Hex(tokB), user_id: userB.id, expires_at: future });
+
+    // Unauthenticated -> 401
+    const unauth = await worker.fetch(
+      new Request(`https://vaultlink-api.example/api/dashboard/vaults/${guestVault.vaultId}/link`, {
+        method: 'POST',
+        headers: { 'X-Edit-Token': guestVault.keys.editTokenHex, 'CF-Connecting-IP': '203.0.113.30' },
+      }),
+      mock.env
+    );
+    expect(unauth.status).toBe(401);
+
+    // Wrong edit token -> 403
+    const wrongKey = await worker.fetch(
+      new Request(`https://vaultlink-api.example/api/dashboard/vaults/${guestVault.vaultId}/link`, {
+        method: 'POST',
+        headers: {
+          Cookie: `vl_session=${tokA}`,
+          'X-Edit-Token': '0'.repeat(64),
+          'CF-Connecting-IP': '203.0.113.30',
+        },
+      }),
+      mock.env
+    );
+    expect(wrongKey.status).toBe(403);
+
+    // Valid link by user A -> 200
+    const linked = await worker.fetch(
+      new Request(`https://vaultlink-api.example/api/dashboard/vaults/${guestVault.vaultId}/link`, {
+        method: 'POST',
+        headers: {
+          Cookie: `vl_session=${tokA}`,
+          'X-Edit-Token': guestVault.keys.editTokenHex,
+          Origin: 'https://vaultlink-app.pages.dev',
+          'CF-Connecting-IP': '203.0.113.30',
+        },
+      }),
+      mock.env
+    );
+    expect(linked.status).toBe(200);
+    expect(mock.vaults.get(guestVault.vaultId)?.owner_user_id).toBe(userA.id);
+
+    // Conflict when user B tries to steal already-linked vault -> 409
+    const conflict = await worker.fetch(
+      new Request(`https://vaultlink-api.example/api/dashboard/vaults/${guestVault.vaultId}/link`, {
+        method: 'POST',
+        headers: {
+          Cookie: `vl_session=${tokB}`,
+          'X-Edit-Token': guestVault.keys.editTokenHex,
+          Origin: 'https://vaultlink-app.pages.dev',
+          'CF-Connecting-IP': '203.0.113.30',
+        },
+      }),
+      mock.env
+    );
+    expect(conflict.status).toBe(409);
+    expect(mock.vaults.get(guestVault.vaultId)?.owner_user_id).toBe(userA.id);
+  });
+
+  it('links GitHub OAuth and Email Magic Link cleanly to the same verified email account and exposes Passkey options', async () => {
+    const mock = createMockEnv({
+      envOverrides: {
+        GITHUB_CLIENT_ID: 'gh-client-id',
+        GITHUB_CLIENT_SECRET: 'gh-client-secret',
+        RESEND_API_KEY: 're_test_key',
+        AUTH_EMAIL_FROM: 'noreply@example.com',
+      },
+    });
+
+    // Seed existing Google account for shared@example.com
+    const googleUser = {
+      id: 'existing-google-user',
+      google_sub: 'g-sub-shared',
+      email: 'shared@example.com',
+      created_at: new Date().toISOString(),
+    };
+    mock.users.set(googleUser.id, googleUser);
+    mock.identities.set('google:g-sub-shared', {
+      id: 'google:existing-google-user',
+      user_id: googleUser.id,
+      provider: 'google',
+      provider_user_id: 'g-sub-shared',
+      email: 'shared@example.com',
+      created_at: googleUser.created_at,
+    });
+
+    // /api/config reports all free providers enabled
+    const cfgRes = await worker.fetch(new Request('https://vaultlink-api.example/api/config'), mock.env);
+    const cfg = (await cfgRes.json()) as {
+      githubOAuthEnabled: boolean;
+      emailAuthEnabled: boolean;
+      passkeysEnabled: boolean;
+    };
+    expect(cfg.githubOAuthEnabled).toBe(true);
+    expect(cfg.emailAuthEnabled).toBe(true);
+    expect(cfg.passkeysEnabled).toBe(true);
+
+    // GitHub OAuth start uses separate vl_oauth_gh cookie
+    const ghStart = await worker.fetch(
+      new Request('https://vaultlink-api.example/api/auth/github', {
+        headers: { 'CF-Connecting-IP': '203.0.113.40' },
+      }),
+      mock.env
+    );
+    expect(ghStart.status).toBe(302);
+    const ghState = new URL(ghStart.headers.get('Location')!).searchParams.get('state')!;
+    const ghCookie = ghStart.headers.get('Set-Cookie')!.split(';')[0];
+    expect(ghCookie).toContain('vl_oauth_gh=');
+
+    // Mock GitHub + Resend APIs
+    let capturedMagicUrl = '';
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const target = String(input);
+      if (target === 'https://github.com/login/oauth/access_token') {
+        return new Response(JSON.stringify({ access_token: 'gh-tok' }), { status: 200 });
+      }
+      if (target === 'https://api.github.com/user') {
+        return new Response(JSON.stringify({ id: 98765 }), { status: 200 });
+      }
+      if (target === 'https://api.github.com/user/emails') {
+        return new Response(
+          JSON.stringify([{ email: 'shared@example.com', primary: true, verified: true }]),
+          { status: 200 }
+        );
+      }
+      if (target === 'https://api.resend.com/emails') {
+        const body = JSON.parse(String(init?.body)) as { text: string };
+        const match = body.text.match(/https:\/\/[^\s]+/);
+        capturedMagicUrl = match ? match[0] : '';
+        return new Response(JSON.stringify({ id: 'email-1' }), { status: 200 });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    try {
+      // GitHub callback links to existing Google user (no duplicate user row!)
+      const ghCb = await worker.fetch(
+        new Request(
+          `https://vaultlink-api.example/api/auth/github/callback?code=ok&state=${encodeURIComponent(ghState)}`,
+          { headers: { Cookie: ghCookie, 'CF-Connecting-IP': '203.0.113.40' } }
+        ),
+        mock.env
+      );
+      expect(ghCb.status).toBe(302);
+      expect(ghCb.headers.get('Location')).toBe('https://vaultlink-app.pages.dev/dashboard');
+      expect(mock.users.size).toBe(1);
+      expect(mock.identities.has('github:98765')).toBe(true);
+
+      // Email magic-link request stores SHA-256 hash only
+      const reqRes = await worker.fetch(
+        new Request('https://vaultlink-api.example/api/auth/email/request', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: 'https://vaultlink-app.pages.dev',
+            'CF-Connecting-IP': '203.0.113.40',
+          },
+          body: JSON.stringify({ email: 'shared@example.com' }),
+        }),
+        mock.env
+      );
+      expect(reqRes.status).toBe(200);
+      expect(capturedMagicUrl).toContain('/api/auth/email/verify?token=');
+      const rawMagicToken = new URL(capturedMagicUrl).searchParams.get('token')!;
+      expect(mock.emailTokens.has(rawMagicToken)).toBe(false);
+      expect(mock.emailTokens.size).toBe(1);
+
+      // First verify succeeds & links email identity to same user
+      const verifyOk = await worker.fetch(
+        new Request(capturedMagicUrl, { headers: { 'CF-Connecting-IP': '203.0.113.40' } }),
+        mock.env
+      );
+      expect(verifyOk.status).toBe(302);
+      expect(verifyOk.headers.get('Location')).toBe('https://vaultlink-app.pages.dev/dashboard');
+      expect(mock.users.size).toBe(1);
+      expect(mock.identities.has('email:shared@example.com')).toBe(true);
+
+      // Replay fails
+      const verifyReplay = await worker.fetch(
+        new Request(capturedMagicUrl, { headers: { 'CF-Connecting-IP': '203.0.113.40' } }),
+        mock.env
+      );
+      expect(verifyReplay.status).toBe(302);
+      expect(verifyReplay.headers.get('Location')).toContain('auth_error=email_link_invalid');
+
+      // /api/auth/passkeys requires auth
+      const unauthPk = await worker.fetch(
+        new Request('https://vaultlink-api.example/api/auth/passkeys'),
+        mock.env
+      );
+      expect(unauthPk.status).toBe(401);
+
+      // Login options use APP_URL hostname as rpId and store challenge
+      const pkOptsRes = await worker.fetch(
+        new Request('https://vaultlink-api.example/api/auth/passkeys/login/options', {
+          method: 'POST',
+          headers: { 'CF-Connecting-IP': '203.0.113.40' },
+        }),
+        mock.env
+      );
+      expect(pkOptsRes.status).toBe(200);
+      const pkOpts = (await pkOptsRes.json()) as {
+        challengeId: string;
+        options: { rpId: string; challenge: string };
+      };
+      expect(pkOpts.options.rpId).toBe('vaultlink-app.pages.dev');
+      expect(mock.challenges.has(pkOpts.challengeId)).toBe(true);
     } finally {
       globalThis.fetch = originalFetch;
     }

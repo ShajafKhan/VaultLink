@@ -27,13 +27,17 @@ export const RESERVED_VAULT_SLUGS = new Set([
   'admin',
   'api',
   'dashboard',
+  'forgot-password',
   'health',
   'home',
   'login',
   'logout',
   'new',
   'privacy',
+  'register',
+  'reset-password',
   'settings',
+  'signup',
   'terms',
   'upload',
   'vault',
@@ -195,8 +199,30 @@ export interface AppConfigResponse {
   turnstileEnabled: boolean;
   turnstileSiteKey: string | null;
   googleOAuthEnabled: boolean;
+  githubOAuthEnabled?: boolean;
+  emailAuthEnabled?: boolean;
+  passkeysEnabled?: boolean;
   maxFileBytes: number;
   maxVaultBytes: number;
+}
+
+export type AuthProvider = 'google' | 'github' | 'email' | 'passkey';
+
+export const emailMagicLinkRequestSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Enter a valid email address.').max(254),
+});
+
+export const passkeyLabelSchema = z.object({
+  label: z.string().trim().min(1, 'Enter a label for this passkey.').max(64),
+});
+
+export interface PasskeySummary {
+  id: string;
+  label: string;
+  deviceType: string;
+  backedUp: boolean;
+  createdAt: string;
+  lastUsedAt: string | null;
 }
 
 export interface AuthUser {
@@ -208,6 +234,8 @@ export interface AuthUser {
 export interface AuthSessionResponse {
   authenticated: boolean;
   user: AuthUser | null;
+  providers?: AuthProvider[];
+  passkeyCount?: number;
 }
 
 export interface DashboardVaultSummary {

@@ -12,7 +12,7 @@ Maintainer: Shajaf Khan (https://github.com/ShajafKhan)
 - `/new` — Vault creation flow: drag-and-drop or browse files, optional encrypted folder label, optional custom URL slug, passphrase input and generator, expiration selector, optional Cloudflare Turnstile check, client-side encryption, and shareable link + QR code modal. (Indexable)
 - `/privacy` — Privacy policy describing what opaque metadata the server stores, what plaintext data never leaves the browser, and expiration/deletion behavior. (Indexable)
 - `/terms` — Terms of service covering acceptable use, permanent data loss when passphrases are lost, storage caps, and abuse reporting. (Indexable)
-- `/dashboard` — Optional account dashboard placeholder (Google OAuth sign-in is currently disabled). (Noindex, follow)
+- `/dashboard` — Optional account dashboard via Google OAuth to view, link, and delete vaults with opaque metadata only. (Noindex, follow)
 - `/v/:vaultId` — Private encrypted vault decryption gate and workspace. Intentionally disallowed in `robots.txt` and tagged `noindex, nofollow`.
 
 ## Cryptographic Protocol

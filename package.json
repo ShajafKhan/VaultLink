@@ -15,6 +15,7 @@
     "worker:migrate:local": "wrangler d1 migrations apply vaultlink-db --config worker/wrangler.jsonc --local"
   },
   "dependencies": {
+    "@simplewebauthn/server": "^14.2.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "express": "^4.21.2",

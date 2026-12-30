@@ -4,9 +4,11 @@ import {
   CANARY_VALUE,
   commitManifestRequestSchema,
   createVaultRequestSchema,
+  emailMagicLinkRequestSchema,
   formatTtlLabel,
   MAX_ENCRYPTED_FILE_BYTES,
   MAX_FILE_BYTES,
+  passkeyLabelSchema,
   presignFileRequestSchema,
   reportVaultRequestSchema,
   slugifyFolderName,
@@ -226,5 +228,27 @@ describe('src/shared/schemas', () => {
         files: [],
       }).success
     ).toBe(false);
+  });
+
+  it('validates email magic-link, passkey label schemas, and reserved auth slugs', () => {
+    const emailOk = emailMagicLinkRequestSchema.safeParse({ email: '  User@Example.COM ' });
+    expect(emailOk.success).toBe(true);
+    if (emailOk.success) expect(emailOk.data.email).toBe('user@example.com');
+    expect(emailMagicLinkRequestSchema.safeParse({ email: 'not-an-email' }).success).toBe(false);
+
+    expect(passkeyLabelSchema.safeParse({ label: 'MacBook Touch ID' }).success).toBe(true);
+    expect(passkeyLabelSchema.safeParse({ label: '   ' }).success).toBe(false);
+
+    for (const reserved of ['signup', 'forgot-password', 'register', 'reset-password', 'login']) {
+      expect(
+        createVaultRequestSchema.safeParse({
+          salt: VALID_SALT,
+          manifestIv: VALID_IV,
+          editTokenHash: VALID_HASH,
+          ttlDays: 30,
+          customSlug: reserved,
+        }).success
+      ).toBe(false);
+    }
   });
 });

@@ -213,6 +213,26 @@ export async function upsertGoogleUser(
     return existing;
   }
 
+  // Link to an existing account with the same verified email (e.g. GitHub / Email user)
+  const byEmail = await env.DB.prepare(
+    'SELECT id, email, created_at FROM users WHERE LOWER(email) = LOWER(?)'
+  )
+    .bind(email)
+    .first<AuthUserRow>();
+  if (byEmail) {
+    try {
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO auth_identities (id, user_id, provider, provider_user_id, email, created_at)
+         VALUES (?, ?, 'google', ?, ?, ?)`
+      )
+        .bind(`google:${googleSub}`, byEmail.id, googleSub, email.toLowerCase(), new Date().toISOString())
+        .run();
+    } catch {
+      // Graceful fallback if migration 0002 is pending
+    }
+    return byEmail;
+  }
+
   const userId = crypto.randomUUID();
   const createdAt = new Date().toISOString();
   await env.DB.prepare(
@@ -220,6 +240,17 @@ export async function upsertGoogleUser(
   )
     .bind(userId, googleSub, email, createdAt)
     .run();
+
+  try {
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO auth_identities (id, user_id, provider, provider_user_id, email, created_at)
+       VALUES (?, ?, 'google', ?, ?, ?)`
+    )
+      .bind(`google:${userId}`, userId, googleSub, email.toLowerCase(), createdAt)
+      .run();
+  } catch {
+    // Graceful fallback if migration 0002 is pending
+  }
 
   return { id: userId, email, created_at: createdAt };
 }
@@ -271,4 +302,319 @@ export async function exchangeGoogleCodeForProfile(params: {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// --- Multi-Provider Conflict-Free Auth (GitHub OAuth + Email Magic Link) ---
+
+export const GITHUB_OAUTH_COOKIE_NAME = 'vl_oauth_gh';
+const GITHUB_AUTH_ENDPOINT = 'https://github.com/login/oauth/authorize';
+const GITHUB_TOKEN_ENDPOINT = 'https://github.com/login/oauth/access_token';
+const GITHUB_USER_ENDPOINT = 'https://api.github.com/user';
+const GITHUB_EMAILS_ENDPOINT = 'https://api.github.com/user/emails';
+const EMAIL_TOKEN_TTL_MS = 15 * 60 * 1000;
+
+export function isGitHubOAuthConfigured(env: Env): boolean {
+  return Boolean(env.GITHUB_CLIENT_ID?.trim() && env.GITHUB_CLIENT_SECRET?.trim());
+}
+
+export function getGitHubRedirectUri(request: Request, env: Env): string {
+  const explicit = env.GITHUB_REDIRECT_URI?.trim();
+  if (explicit) return explicit;
+  return `${new URL(request.url).origin}/api/auth/github/callback`;
+}
+
+export function buildGitHubAuthUrl(params: {
+  clientId: string;
+  redirectUri: string;
+  state: string;
+}): string {
+  const url = new URL(GITHUB_AUTH_ENDPOINT);
+  url.searchParams.set('client_id', params.clientId);
+  url.searchParams.set('redirect_uri', params.redirectUri);
+  url.searchParams.set('scope', 'read:user user:email');
+  url.searchParams.set('state', params.state);
+  return url.toString();
+}
+
+export function buildGitHubOAuthStateCookie(
+  request: Request,
+  env: Env,
+  state: string
+): string {
+  return buildSetCookie(request, env, GITHUB_OAUTH_COOKIE_NAME, state, OAUTH_STATE_TTL_SECONDS);
+}
+
+export function parseGitHubOAuthStateCookie(request: Request): string | null {
+  const cookies = parseCookies(request.headers.get('Cookie'));
+  return cookies.get(GITHUB_OAUTH_COOKIE_NAME) ?? null;
+}
+
+export async function exchangeGitHubCodeForProfile(params: {
+  clientId: string;
+  clientSecret: string;
+  code: string;
+  redirectUri: string;
+}): Promise<{ id: string; email: string } | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const tokenRes = await fetch(GITHUB_TOKEN_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        client_id: params.clientId,
+        client_secret: params.clientSecret,
+        code: params.code,
+        redirect_uri: params.redirectUri,
+      }),
+      signal: controller.signal,
+    });
+    if (!tokenRes.ok) return null;
+    const tokenData = (await tokenRes.json()) as { access_token?: string };
+    if (!tokenData.access_token) return null;
+
+    const authHeaders = {
+      Authorization: `Bearer ${tokenData.access_token}`,
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'VaultLink-Auth',
+    };
+
+    const [userRes, emailsRes] = await Promise.all([
+      fetch(GITHUB_USER_ENDPOINT, { headers: authHeaders, signal: controller.signal }),
+      fetch(GITHUB_EMAILS_ENDPOINT, { headers: authHeaders, signal: controller.signal }),
+    ]);
+    if (!userRes.ok || !emailsRes.ok) return null;
+
+    const userJson = (await userRes.json()) as { id?: number | string };
+    const emailsJson = (await emailsRes.json()) as Array<{
+      email?: string;
+      primary?: boolean;
+      verified?: boolean;
+    }>;
+    if (!userJson.id || !Array.isArray(emailsJson)) return null;
+
+    const verifiedPrimary = emailsJson.find((e) => e.primary && e.verified && e.email);
+    const verifiedAny = emailsJson.find((e) => e.verified && e.email);
+    const chosen = verifiedPrimary ?? verifiedAny;
+    if (!chosen?.email) return null;
+
+    return {
+      id: String(userJson.id),
+      email: chosen.email.trim().toLowerCase(),
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function isEmailAuthConfigured(env: Env): boolean {
+  return Boolean(env.RESEND_API_KEY?.trim() && env.AUTH_EMAIL_FROM?.trim());
+}
+
+export async function createEmailLoginToken(env: Env, rawEmail: string): Promise<string> {
+  const email = rawEmail.trim().toLowerCase();
+  const rawToken = generateOpaqueToken();
+  const tokenHash = await sha256Hex(rawToken);
+  const expiresAtMs = Date.now() + EMAIL_TOKEN_TTL_MS;
+
+  await env.DB.prepare(
+    'INSERT INTO email_login_tokens (token_hash, email, expires_at_ms, used, created_at) VALUES (?, ?, ?, 0, ?)'
+  )
+    .bind(tokenHash, email, expiresAtMs, new Date().toISOString())
+    .run();
+
+  return rawToken;
+}
+
+export async function consumeEmailLoginToken(
+  env: Env,
+  rawToken: string
+): Promise<string | null> {
+  if (!rawToken || rawToken.length < 16) return null;
+  const tokenHash = await sha256Hex(rawToken);
+  const nowMs = Date.now();
+  const row = await env.DB.prepare(
+    'SELECT token_hash, email, expires_at_ms, used FROM email_login_tokens WHERE token_hash = ?'
+  )
+    .bind(tokenHash)
+    .first<{ token_hash: string; email: string; expires_at_ms: number; used: number }>();
+
+  if (!row || row.used === 1 || row.expires_at_ms <= nowMs) {
+    return null;
+  }
+
+  const claimed = await env.DB.prepare(
+    'UPDATE email_login_tokens SET used = 1 WHERE token_hash = ? AND used = 0 AND expires_at_ms > ?'
+  )
+    .bind(tokenHash, nowMs)
+    .run();
+
+  if ((claimed.meta.changes ?? 0) === 0) {
+    return null;
+  }
+
+  return row.email.trim().toLowerCase();
+}
+
+export async function sendMagicLinkEmail(params: {
+  apiKey: string;
+  from: string;
+  to: string;
+  verifyUrl: string;
+}): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: params.from,
+        to: [params.to],
+        subject: 'Sign in to VaultLink',
+        text: [
+          'Use the link below to sign in to your VaultLink dashboard.',
+          '',
+          params.verifyUrl,
+          '',
+          'This link expires in 15 minutes and can only be used once.',
+          'VaultLink stays zero-knowledge: passphrases and filenames are never stored on our servers.',
+          '',
+          'If you did not request this email, you can safely ignore it.',
+        ].join('\n'),
+      }),
+      signal: controller.signal,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Conflict-free account upsert across Google, GitHub, and Email magic link.
+ * Looks up existing identity first, then links by verified email to prevent duplicate accounts.
+ */
+export async function upsertIdentityUser(
+  env: Env,
+  provider: 'google' | 'github' | 'email',
+  providerUserId: string,
+  rawEmail: string
+): Promise<AuthUserRow> {
+  const email = rawEmail.trim().toLowerCase();
+
+  // 1. Check exact identity link
+  const byIdentity = await env.DB.prepare(
+    `SELECT u.id, u.email, u.created_at
+     FROM auth_identities ai
+     INNER JOIN users u ON u.id = ai.user_id
+     WHERE ai.provider = ? AND ai.provider_user_id = ?`
+  )
+    .bind(provider, providerUserId)
+    .first<AuthUserRow>();
+
+  if (byIdentity) {
+    if (byIdentity.email.toLowerCase() !== email) {
+      await env.DB.prepare('UPDATE users SET email = ? WHERE id = ?')
+        .bind(email, byIdentity.id)
+        .run();
+      return { ...byIdentity, email };
+    }
+    return byIdentity;
+  }
+
+  // 2. Legacy Google lookup (backward compatibility)
+  if (provider === 'google') {
+    const byGoogleSub = await env.DB.prepare(
+      'SELECT id, email, created_at FROM users WHERE google_sub = ?'
+    )
+      .bind(providerUserId)
+      .first<AuthUserRow>();
+    if (byGoogleSub) {
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO auth_identities (id, user_id, provider, provider_user_id, email, created_at)
+         VALUES (?, ?, 'google', ?, ?, ?)`
+      )
+        .bind(`google:${byGoogleSub.id}`, byGoogleSub.id, providerUserId, email, new Date().toISOString())
+        .run();
+      return byGoogleSub;
+    }
+  }
+
+  // 3. Link to existing account by verified email (prevents duplicate accounts across providers)
+  const byEmail = await env.DB.prepare(
+    'SELECT id, email, created_at FROM users WHERE LOWER(email) = LOWER(?)'
+  )
+    .bind(email)
+    .first<AuthUserRow>();
+
+  if (byEmail) {
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO auth_identities (id, user_id, provider, provider_user_id, email, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    )
+      .bind(`${provider}:${providerUserId}`, byEmail.id, provider, providerUserId, email, new Date().toISOString())
+      .run();
+    return byEmail;
+  }
+
+  // 4. Create new user + identity atomically (synthetic namespaced google_sub avoids NOT NULL constraint)
+  const userId = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+  const legacySub =
+    provider === 'google'
+      ? providerUserId
+      : `${provider}:${provider === 'email' ? await sha256Hex(email) : providerUserId}`;
+
+  await env.DB.batch([
+    env.DB.prepare(
+      'INSERT INTO users (id, google_sub, email, created_at) VALUES (?, ?, ?, ?)'
+    ).bind(userId, legacySub, email, createdAt),
+    env.DB.prepare(
+      `INSERT INTO auth_identities (id, user_id, provider, provider_user_id, email, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).bind(`${provider}:${providerUserId}`, userId, provider, providerUserId, email, createdAt),
+  ]);
+
+  return { id: userId, email, created_at: createdAt };
+}
+
+export async function listUserAuthProviders(
+  env: Env,
+  userId: string
+): Promise<Array<'google' | 'github' | 'email' | 'passkey'>> {
+  const providers = new Set<'google' | 'github' | 'email' | 'passkey'>();
+  try {
+    const idRows = await env.DB.prepare(
+      'SELECT DISTINCT provider FROM auth_identities WHERE user_id = ?'
+    )
+      .bind(userId)
+      .all<{ provider: string }>();
+    for (const row of idRows.results ?? []) {
+      if (row.provider === 'google' || row.provider === 'github' || row.provider === 'email') {
+        providers.add(row.provider);
+      }
+    }
+    const pkCount = await env.DB.prepare(
+      'SELECT COUNT(*) AS count FROM webauthn_credentials WHERE user_id = ?'
+    )
+      .bind(userId)
+      .first<{ count: number }>();
+    if ((pkCount?.count ?? 0) > 0) {
+      providers.add('passkey');
+    }
+  } catch {
+    // Graceful fallback if migration 0002 has not been applied yet
+  }
+  return Array.from(providers);
 }

@@ -64,7 +64,6 @@ import { TurnstileWidget } from '../components/TurnstileWidget';
 import { shouldInterceptLink } from '../components/Breadcrumb';
 import { VaultCreatedModal } from '../components/VaultCreatedModal';
 import { Button, buttonVariants } from '../components/ui/button';
-import { HoldToDeleteButton } from '../components/ui/hold-to-delete-button';
 import { Input } from '../components/ui/input';
 import { ProgressButton } from '../components/ui/progress-button';
 import { Skeleton } from '../components/ui/skeleton';
@@ -149,6 +148,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
   const [shareOpen, setShareOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [deleteFileTarget, setDeleteFileTarget] = useState<ManifestFileEntry | null>(null);
+  const [deleteVaultOpen, setDeleteVaultOpen] = useState(false);
   const workspaceDragDepthRef = useRef(0);
   const [workspaceDragActive, setWorkspaceDragActive] = useState(false);
 
@@ -200,6 +200,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     setShareOpen(false);
     setReportOpen(false);
     setDeleteFileTarget(null);
+    setDeleteVaultOpen(false);
     replaceTargetIdRef.current = null;
   }, [revokeActiveUrl, revokeAllDownloadUrls]);
 
@@ -587,6 +588,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
       }
 
       const nextManifest: VaultManifest = {
+        ...manifest,
         version: 1,
         canary: CANARY_VALUE,
         vaultName: manifest.vaultName,
@@ -731,6 +733,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
       lockVault();
       onNavigate('/new');
     } catch (err) {
+      setDeleteVaultOpen(false);
       setWorkspaceError(err instanceof ApiError ? err.message : 'Failed to delete vault.');
       setActionBusy(false);
     }
@@ -1440,6 +1443,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
                 maxLength={MAX_NOTE_CHARS}
                 value={noteDraft}
                 disabled={actionBusy}
+                autoFocus
                 onChange={(e) => setNoteDraft(e.target.value)}
                 placeholder="Paste or type text to store encrypted inside this vault..."
                 className="w-full px-3.5 py-3 radius-token border text-sm font-mono-tabular resize-y"
@@ -1561,9 +1565,6 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <div aria-live="polite" className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            {statusMessage}
-          </div>
           <label htmlFor="sort-select" className="sr-only">
             Sort files
           </label>
@@ -1621,6 +1622,12 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
           </div>
         </div>
       </section>
+
+      {statusMessage && (
+        <p aria-live="polite" className="text-xs -mt-4" style={{ color: 'var(--text-muted)' }}>
+          {statusMessage}
+        </p>
+      )}
 
       {workspaceError && (
         <p className="text-sm" role="alert" style={{ color: 'var(--status-danger)' }}>
@@ -2160,13 +2167,17 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
           <FlagIcon className="w-3.5 h-3.5" />
           <span>Report vault</span>
         </button>
-        <HoldToDeleteButton
+        <Button
+          type="button"
+          variant="outline"
           size="sm"
-          label="Hold to Delete Vault"
-          holdingLabel="Keep holding..."
-          onConfirm={() => void handleDeleteVaultConfirm()}
-          busy={actionBusy}
-        />
+          disabled={actionBusy}
+          onClick={() => setDeleteVaultOpen(true)}
+          className="min-h-[44px] border-[var(--status-danger)]/45 text-[var(--status-danger)] hover:border-[var(--status-danger)] hover:bg-[var(--status-danger)]/8"
+        >
+          <TrashIcon className="w-3.5 h-3.5" />
+          <span>Delete Vault</span>
+        </Button>
       </section>
 
       <PreviewModal
@@ -2189,7 +2200,9 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
 
       <ConfirmModal
         open={Boolean(deleteFileTarget)}
-        onClose={() => setDeleteFileTarget(null)}
+        onClose={() => {
+          if (!actionBusy) setDeleteFileTarget(null);
+        }}
         onConfirm={() => void handleDeleteFileConfirm()}
         title="Delete file"
         description={
@@ -2198,6 +2211,19 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
             : ''
         }
         confirmLabel="Delete File"
+        busy={actionBusy}
+        destructive
+      />
+
+      <ConfirmModal
+        open={deleteVaultOpen}
+        onClose={() => {
+          if (!actionBusy) setDeleteVaultOpen(false);
+        }}
+        onConfirm={() => void handleDeleteVaultConfirm()}
+        title="Delete vault permanently?"
+        description={`This will permanently delete "${manifest.vaultName}" (${vaultId}) and all encrypted files inside it. This action cannot be undone.`}
+        confirmLabel="Delete Vault"
         busy={actionBusy}
         destructive
       />
