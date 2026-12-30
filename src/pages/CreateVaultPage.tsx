@@ -642,7 +642,7 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
 
           {/* Paste Text Option */}
           <div className="space-y-2 pt-2">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label htmlFor="vault-paste-text" className="text-sm font-semibold flex items-center gap-2">
                 <FileTextIcon className="w-4 h-4" />
                 <span>Paste text</span>
@@ -650,9 +650,41 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
                   (optional, shown directly on decrypt)
                 </span>
               </label>
-              <span className="text-xs font-mono-tabular" style={{ color: 'var(--text-muted)' }}>
-                {pastedText.length.toLocaleString()} / {MAX_NOTE_CHARS.toLocaleString()}
-              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    try {
+                      const clip = await navigator.clipboard.readText();
+                      if (clip) {
+                        setPastedText((prev) => (prev ? `${prev}\n${clip}` : clip).slice(0, MAX_NOTE_CHARS));
+                        if (fileError) setFileError(null);
+                      }
+                    } catch {
+                      document.getElementById('vault-paste-text')?.focus();
+                    }
+                  }}
+                  className="btn-transition text-xs font-medium min-h-[36px] px-2 radius-token hover:bg-[var(--bg-subtle)] cursor-pointer disabled:opacity-50"
+                  style={{ color: 'var(--accent-primary)' }}
+                >
+                  Paste clipboard
+                </button>
+                {pastedText.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setPastedText('')}
+                    className="btn-transition text-xs min-h-[36px] px-2 radius-token hover:bg-[var(--bg-subtle)] cursor-pointer disabled:opacity-50"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    Clear
+                  </button>
+                )}
+                <span className="text-xs font-mono-tabular" style={{ color: 'var(--text-muted)' }}>
+                  {pastedText.length.toLocaleString()} / {MAX_NOTE_CHARS.toLocaleString()}
+                </span>
+              </div>
             </div>
             <textarea
               id="vault-paste-text"

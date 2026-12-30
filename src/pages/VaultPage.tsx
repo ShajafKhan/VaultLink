@@ -68,6 +68,11 @@ import { HoldToDeleteButton } from '../components/ui/hold-to-delete-button';
 import { Input } from '../components/ui/input';
 import { ProgressButton } from '../components/ui/progress-button';
 import { Skeleton } from '../components/ui/skeleton';
+import {
+  classifyFileCategory,
+  type FileCategory,
+  formatTimeRemaining,
+} from '../lib/zip';
 
 interface VaultPageProps {
   vaultId: string;
@@ -90,6 +95,8 @@ function readInitialQuery(): { q: string; sort: SortKey; view: ViewMode } {
 export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
   const addInputRef = useRef<HTMLInputElement>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const gatePassphraseRef = useRef<HTMLInputElement>(null);
   const replaceTargetIdRef = useRef<string | null>(null);
   const activeObjectUrlRef = useRef<string | null>(null);
   const downloadObjectUrlsRef = useRef<Map<string, number>>(new Map());
@@ -118,6 +125,9 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
   const [searchQuery, setSearchQuery] = useState(() => readInitialQuery().q);
   const [sortBy, setSortBy] = useState<SortKey>(() => readInitialQuery().sort);
   const [viewMode, setViewMode] = useState<ViewMode>(() => readInitialQuery().view);
+  const [categoryFilter, setCategoryFilter] = useState<FileCategory>('all');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [zipBusy, setZipBusy] = useState(false);
 
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
@@ -814,17 +824,26 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
   }
 
   async function handleDownloadAllZip() {
-    if (!manifest || manifest.files.length === 0 || actionBusy) return;
-    setActionBusy(true);
+    if (!manifest || !sessionKey || actionBusy || zipBusy) return;
+    if (manifest.files.length === 0 && !manifest.note) return;
+
+    setZipBusy(true);
     setWorkspaceError(null);
+    const totalItems = manifest.files.length + (manifest.note ? 1 : 0);
+    let completed = 0;
+
     try {
       const archive: Record<string, Uint8Array> = {};
       const usedNames = new Set<string>();
-      const total = manifest.files.length;
 
-      for (let i = 0; i < total; i++) {
-        const entry = manifest.files[i];
-        setStatusMessage(`Decrypting ${i + 1}/${total}: ${entry.name}...`);
+      if (manifest.note) {
+        usedNames.add('note.txt');
+        archive['note.txt'] = new TextEncoder().encode(manifest.note);
+        completed += 1;
+      }
+
+      for (const entry of manifest.files) {
+        setStatusMessage(`Decrypting ${completed + 1}/${totalItems}: ${entry.name}...`);
         const plain = await decryptFileEntry(entry);
         const baseName = sanitizeFilename(entry.name);
         let entryName = baseName;
@@ -839,53 +858,132 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
         }
         usedNames.add(entryName.toLowerCase());
         archive[entryName] = new Uint8Array(plain);
+        completed += 1;
       }
 
-      setStatusMessage('Building ZIP archive...');
+      setStatusMessage('Packing zip archive locally...');
       const { zipSync } = await import('fflate');
       const zipped = zipSync(archive, { level: 0 });
       const blob = new Blob([zipped.slice()], { type: 'application/zip' });
       const url = URL.createObjectURL(blob);
+      const safeFolder =
+        sanitizeFilename(manifest.vaultName || vaultId)
+          .replace(/\s+/g, '-')
+          .toLowerCase() || vaultId;
       try {
         const anchor = document.createElement('a');
         anchor.href = url;
-        anchor.download = `${sanitizeFilename(manifest.vaultName || vaultId)}.zip`;
+        anchor.download = `${safeFolder}.zip`;
         document.body.appendChild(anchor);
         anchor.click();
         anchor.remove();
         const timerId = window.setTimeout(() => {
           URL.revokeObjectURL(url);
           downloadObjectUrlsRef.current.delete(url);
-        }, 1500);
+        }, 2000);
         downloadObjectUrlsRef.current.set(url, timerId);
       } catch (clickErr) {
         URL.revokeObjectURL(url);
         throw clickErr;
       }
-      setStatusMessage(`Downloaded ${total} file${total === 1 ? '' : 's'} as ZIP.`);
+      setStatusMessage(
+        `Downloaded ${safeFolder}.zip (${totalItems} item${totalItems === 1 ? '' : 's'}).`
+      );
     } catch (err) {
       setWorkspaceError(
         err instanceof ApiError
           ? err.message
           : err instanceof Error
             ? err.message
-            : 'Unable to create ZIP archive.'
+            : 'Unable to build zip archive. Try downloading files individually.'
       );
     } finally {
-      setActionBusy(false);
+      setZipBusy(false);
     }
   }
 
+  function handleDownloadNote() {
+    if (!manifest?.note) return;
+    const blob = new Blob([manifest.note], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const safeFolder = sanitizeFilename(manifest.vaultName).replace(/\s+/g, '-').toLowerCase() || 'vault';
+    try {
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `${safeFolder}-note.txt`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      const timerId = window.setTimeout(() => {
+        URL.revokeObjectURL(url);
+        downloadObjectUrlsRef.current.delete(url);
+      }, 1500);
+      downloadObjectUrlsRef.current.set(url, timerId);
+      setStatusMessage('Downloaded note.txt.');
+    } catch {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  // Live countdown ticker for short-lived vaults (< 48h left)
+  useEffect(() => {
+    if (!meta) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [meta]);
+
+  // Autofocus passphrase input when decryption gate becomes ready
+  useEffect(() => {
+    if (!loadingMeta && meta && !manifest) {
+      gatePassphraseRef.current?.focus();
+    }
+  }, [loadingMeta, meta, manifest]);
+
+  // Keyboard shortcuts for unlocked vault ('/' to search, Ctrl/Cmd+Shift+L to lock)
+  useEffect(() => {
+    if (!manifest) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable;
+
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        lockVault();
+        return;
+      }
+
+      if (e.key === '/' && !inEditable && !document.querySelector('[role="dialog"]')) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [manifest, lockVault]);
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<FileCategory, number> = { all: 0, images: 0, docs: 0, media: 0, other: 0 };
+    if (!manifest) return counts;
+    counts.all = manifest.files.length;
+    for (const file of manifest.files) {
+      counts[classifyFileCategory(file.mimeType, file.name)] += 1;
+    }
+    return counts;
+  }, [manifest]);
   const filteredFiles = useMemo(() => {
     if (!manifest) return [];
     const query = searchQuery.trim().toLowerCase();
-    const list = query
-      ? manifest.files.filter(
-          (f) =>
-            f.name.toLowerCase().includes(query) ||
-            f.mimeType.toLowerCase().includes(query)
-        )
-      : [...manifest.files];
+    const list = manifest.files.filter((f) => {
+      if (categoryFilter !== 'all' && classifyFileCategory(f.mimeType, f.name) !== categoryFilter) {
+        return false;
+      }
+      if (!query) return true;
+      return f.name.toLowerCase().includes(query) || f.mimeType.toLowerCase().includes(query);
+    });
 
     list.sort((a, b) => {
       if (sortBy === 'size') return b.size - a.size;
@@ -893,12 +991,15 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
       return a.name.localeCompare(b.name);
     });
     return list;
-  }, [manifest, searchQuery, sortBy]);
+  }, [manifest, searchQuery, sortBy, categoryFilter]);
 
   const totalPlaintextBytes = useMemo(
     () => (manifest ? manifest.files.reduce((sum, f) => sum + f.size, 0) : 0),
     [manifest]
   );
+
+  const storagePercent = Math.min(100, (totalPlaintextBytes / MAX_VAULT_BYTES) * 100);
+  const liveCountdown = meta ? formatTimeRemaining(meta.expiresAt, nowMs) : null;
 
   // Loading skeleton matching layout geometry with shimmer handoff
   if (loadingMeta) {
@@ -978,6 +1079,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
             </label>
             <div className="flex items-stretch gap-2">
               <Input
+                ref={gatePassphraseRef}
                 id="gate-passphrase"
                 type={showPassphrase ? 'text' : 'password'}
                 autoComplete="current-password"
@@ -1173,14 +1275,31 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
               {manifest.files.length} file{manifest.files.length === 1 ? '' : 's'}
             </span>
             <span aria-hidden="true">·</span>
-            <span className="tabular-nums">Expires {formatDate(meta.expiresAt)}</span>
+            <span className="tabular-nums">
+              {liveCountdown ?? `Expires ${formatDate(meta.expiresAt)}`}
+            </span>
+          </div>
+
+          <div
+            className="h-1.5 w-full max-w-xs radius-token overflow-hidden mt-1"
+            style={{ backgroundColor: 'var(--bg-subtle)' }}
+            aria-hidden="true"
+          >
+            <div
+              className="h-full origin-left transition-transform duration-300 ease-out"
+              style={{
+                backgroundColor:
+                  storagePercent > 90 ? 'var(--status-danger)' : 'var(--accent-primary)',
+                transform: `scaleX(${storagePercent / 100})`,
+              }}
+            />
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            disabled={actionBusy}
+            disabled={actionBusy || zipBusy}
             onClick={() => addInputRef.current?.click()}
             className="btn-transition inline-flex items-center gap-1.5 px-3.5 min-h-[44px] radius-token text-sm font-medium whitespace-nowrap disabled:opacity-60"
             style={{
@@ -1191,6 +1310,21 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
             <UploadIcon className="w-4 h-4" />
             Add Files
           </button>
+          {(manifest.files.length > 0 || manifest.note) && (
+            <button
+              type="button"
+              disabled={actionBusy || zipBusy}
+              onClick={() => void handleDownloadAllZip()}
+              className="btn-transition inline-flex items-center gap-1.5 px-3.5 min-h-[44px] radius-token border text-sm font-medium whitespace-nowrap hover:bg-[var(--bg-subtle)] disabled:opacity-60"
+              style={{
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <DownloadIcon className="w-4 h-4" />
+              <span>{zipBusy ? 'Packing...' : 'Download All'}</span>
+            </button>
+          )}
           {!manifest.note && !editingNote && (
             <button
               type="button"
@@ -1209,21 +1343,6 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
               Add Text
             </button>
           )}
-          {manifest.files.length > 0 && (
-            <button
-              type="button"
-              disabled={actionBusy}
-              onClick={() => void handleDownloadAllZip()}
-              className="btn-transition inline-flex items-center gap-1.5 px-3.5 min-h-[44px] radius-token border text-sm font-medium whitespace-nowrap hover:bg-[var(--bg-subtle)] disabled:opacity-60"
-              style={{
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              <DownloadIcon className="w-4 h-4" />
-              Download ZIP
-            </button>
-          )}
           <button
             type="button"
             onClick={() => setShareOpen(true)}
@@ -1239,6 +1358,8 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
           <button
             type="button"
             onClick={lockVault}
+            aria-keyshortcuts="Control+Shift+L Meta+Shift+L"
+            title="Lock vault (Ctrl/Cmd+Shift+L)"
             className="btn-transition inline-flex items-center gap-1.5 px-3.5 min-h-[44px] radius-token border text-sm font-medium whitespace-nowrap hover:bg-[var(--bg-subtle)]"
             style={{
               borderColor: 'var(--border-hairline)',
@@ -1267,7 +1388,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
               <span>Encrypted text</span>
             </h2>
             {!editingNote && manifest.note && (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => void handleCopyNote()}
@@ -1279,6 +1400,18 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
                 >
                   {noteCopied ? <CheckIcon className="w-3.5 h-3.5 check-pop" /> : <CopyIcon className="w-3.5 h-3.5" />}
                   <span>{noteCopied ? 'Copied' : 'Copy'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadNote}
+                  className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[44px] radius-token border text-xs font-medium hover:bg-[var(--bg-subtle)]"
+                  style={{
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <DownloadIcon className="w-3.5 h-3.5" />
+                  <span>.txt</span>
                 </button>
                 <button
                   type="button"
@@ -1406,11 +1539,18 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
         <div className="relative flex-1 max-w-sm">
           <SearchIcon className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none opacity-60" />
           <input
+            ref={searchInputRef}
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Filter by name or type"
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && searchQuery) {
+                setSearchQuery('');
+              }
+            }}
+            placeholder="Filter by name or type  (/)"
             aria-label="Filter files"
+            aria-keyshortcuts="/"
             className="w-full pl-9 pr-3 min-h-[44px] radius-token border text-sm"
             style={{
               backgroundColor: 'var(--bg-surface)',
@@ -1486,6 +1626,45 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
         <p className="text-sm" role="alert" style={{ color: 'var(--status-danger)' }}>
           {workspaceError}
         </p>
+      )}
+
+      {manifest.files.length > 1 && (
+        <div
+          role="group"
+          aria-label="Filter by file category"
+          className="flex flex-wrap items-center gap-2 -mt-4"
+        >
+          {(
+            [
+              { id: 'all', label: 'All' },
+              { id: 'images', label: 'Images' },
+              { id: 'docs', label: 'Docs' },
+              { id: 'media', label: 'Media' },
+              { id: 'other', label: 'Other' },
+            ] as const
+          )
+            .filter((chip) => chip.id === 'all' || categoryCounts[chip.id] > 0)
+            .map((chip) => {
+              const active = categoryFilter === chip.id;
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setCategoryFilter(chip.id)}
+                  className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[36px] radius-token border text-xs font-medium tabular-nums cursor-pointer"
+                  style={{
+                    backgroundColor: active ? 'var(--bg-subtle)' : 'var(--bg-surface)',
+                    borderColor: active ? 'var(--accent-primary)' : 'var(--border-hairline)',
+                    color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  }}
+                >
+                  <span>{chip.label}</span>
+                  <span style={{ color: 'var(--text-muted)' }}>{categoryCounts[chip.id]}</span>
+                </button>
+              );
+            })}
+        </div>
       )}
 
       {/* File Table */}
