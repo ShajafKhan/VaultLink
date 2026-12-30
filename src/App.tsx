@@ -163,110 +163,70 @@ export function AppShell({
 }: AppShellProps) {
   return (
     <ErrorBoundary>
-      <ElasticScrollWrapper>
-        <div
-          className="min-h-screen flex flex-col"
-          style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
+      <div
+        className="min-h-screen flex flex-col overflow-x-clip"
+        style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
+      >
+        <a href="#main-content" className="skip-link">
+          Skip to content
+        </a>
+
+        <header
+          className="border-b sticky top-0 z-30"
+          style={{
+            backgroundColor: 'var(--bg-canvas)',
+            borderColor: 'var(--border-hairline)',
+            paddingTop: 'env(safe-area-inset-top)',
+          }}
         >
-          <a href="#main-content" className="skip-link">
-            Skip to content
-          </a>
-
-          <header
-            className="border-b sticky top-0 z-30"
-            style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-hairline)',
-              paddingTop: 'env(safe-area-inset-top)',
-            }}
-          >
-            <div className="max-w-[1040px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2.5 sm:gap-6">
-              <a
-                href="/"
-                onClick={(e) => {
-                  if (!shouldInterceptLink(e)) return;
-                  e.preventDefault();
-                  onNavigate('/');
+          <div className="max-w-[1040px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+            <a
+              href="/"
+              onClick={(e) => {
+                if (!shouldInterceptLink(e)) return;
+                e.preventDefault();
+                onNavigate('/');
+              }}
+              aria-current={route.page === 'home' ? 'page' : undefined}
+              className="btn-transition inline-flex items-center gap-2 text-base font-semibold tracking-tight whitespace-nowrap shrink-0 min-h-[44px]"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              <span
+                className="w-7 h-7 radius-token flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: 'var(--accent-primary)',
+                  color: 'var(--accent-fg)',
                 }}
-                aria-current={route.page === 'home' ? 'page' : undefined}
-                className="btn-transition inline-flex items-center gap-2 text-base font-semibold tracking-tight whitespace-nowrap shrink-0 min-h-[44px]"
-                style={{ color: 'var(--text-primary)' }}
               >
-                <span
-                  className="w-7 h-7 radius-token flex items-center justify-center shrink-0"
-                  style={{
-                    backgroundColor: 'var(--accent-primary)',
-                    color: 'var(--accent-fg)',
-                  }}
-                >
-                  <FolderLockIcon className="w-4 h-4" />
-                </span>
-                <span>VaultLink</span>
-              </a>
+                <FolderLockIcon className="w-4 h-4" />
+              </span>
+              <span>VaultLink</span>
+            </a>
 
-              <nav
-                aria-label="Primary navigation"
-                className="flex items-center gap-3 sm:gap-6 text-sm"
+            <div className="flex items-center shrink-0">
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                className="btn-transition inline-flex items-center justify-center min-w-[44px] min-h-[44px] radius-token border hover:bg-[var(--bg-subtle)] cursor-pointer"
+                style={{
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--text-secondary)',
+                }}
               >
-                <a
-                  href="/new"
-                  onClick={(e) => {
-                    if (!shouldInterceptLink(e)) return;
-                    e.preventDefault();
-                    onNavigate('/new');
-                  }}
-                  aria-current={route.page === 'new' ? 'page' : undefined}
-                  className={`btn-transition whitespace-nowrap shrink-0 min-h-[44px] inline-flex items-center ${
-                    route.page === 'new' ? 'nav-link-active font-medium' : 'hover:underline'
-                  }`}
-                  style={{
-                    color: route.page === 'new' ? 'var(--text-primary)' : 'var(--text-secondary)',
-                  }}
-                >
-                  New Vault
-                </a>
-                <a
-                  href="/dashboard"
-                  onClick={(e) => {
-                    if (!shouldInterceptLink(e)) return;
-                    e.preventDefault();
-                    onNavigate('/dashboard');
-                  }}
-                  aria-current={route.page === 'dashboard' ? 'page' : undefined}
-                  className={`btn-transition whitespace-nowrap shrink-0 min-h-[44px] inline-flex items-center ${
-                    route.page === 'dashboard' ? 'nav-link-active font-medium' : 'hover:underline'
-                  }`}
-                  style={{
-                    color:
-                      route.page === 'dashboard' ? 'var(--text-primary)' : 'var(--text-secondary)',
-                  }}
-                >
-                  Dashboard
-                </a>
-              </nav>
-
-              <div className="flex items-center shrink-0">
-                <button
-                  type="button"
-                  onClick={onToggleTheme}
-                  aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-                  className="btn-transition inline-flex items-center justify-center min-w-[44px] min-h-[44px] radius-token border hover:bg-[var(--bg-subtle)] cursor-pointer"
-                  style={{
-                    borderColor: 'var(--border-hairline)',
-                    color: 'var(--text-secondary)',
-                  }}
-                >
-                  {theme === 'dark' ? <SunIcon className="w-4 h-4" /> : <MoonIcon className="w-4 h-4" />}
-                </button>
-              </div>
+                {theme === 'dark' ? <SunIcon className="w-4 h-4" /> : <MoonIcon className="w-4 h-4" />}
+              </button>
             </div>
-          </header>
+          </div>
+        </header>
 
+        <ElasticScrollWrapper className="flex-1 flex flex-col">
           <main id="main-content" className="flex-1 w-full max-w-[1040px] mx-auto px-4 sm:px-6 py-10 sm:py-14">
             {children}
           </main>
+        </ElasticScrollWrapper>
 
-          <footer
+        <footer
             className="border-t"
             style={{
               borderColor: 'var(--border-hairline)',
@@ -332,8 +292,7 @@ export function AppShell({
               </nav>
             </div>
           </footer>
-        </div>
-      </ElasticScrollWrapper>
+      </div>
     </ErrorBoundary>
   );
 }

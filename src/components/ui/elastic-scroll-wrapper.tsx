@@ -2,10 +2,11 @@ import { type ReactNode, useEffect, useRef } from 'react';
 
 interface ElasticScrollWrapperProps {
   children: ReactNode;
+  className?: string;
 }
 
-const MAX_PULL_PX = 42;
-const DAMPING = 0.28;
+const MAX_PULL_PX = 36;
+const DAMPING = 0.25;
 
 function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -15,7 +16,7 @@ function hasOpenModal(): boolean {
   return Boolean(document.querySelector('[role="dialog"], dialog[open]'));
 }
 
-export function ElasticScrollWrapper({ children }: ElasticScrollWrapperProps) {
+export function ElasticScrollWrapper({ children, className = '' }: ElasticScrollWrapperProps) {
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -34,7 +35,7 @@ export function ElasticScrollWrapper({ children }: ElasticScrollWrapperProps) {
       }
       el.style.willChange = offset === 0 && !springBack ? 'auto' : 'transform';
       el.style.transition = springBack
-        ? 'transform 420ms cubic-bezier(0.22, 1.4, 0.36, 1)'
+        ? 'transform 380ms cubic-bezier(0.22, 1.35, 0.36, 1)'
         : 'none';
       el.style.transform = offset === 0 ? '' : `translate3d(0, ${offset}px, 0)`;
     };
@@ -48,7 +49,7 @@ export function ElasticScrollWrapper({ children }: ElasticScrollWrapperProps) {
 
     const dampPull = (raw: number) => {
       const sign = raw >= 0 ? 1 : -1;
-      return sign * Math.min(MAX_PULL_PX, Math.pow(Math.abs(raw), 0.78) * DAMPING * 2.2);
+      return sign * Math.min(MAX_PULL_PX, Math.pow(Math.abs(raw), 0.78) * DAMPING * 2.1);
     };
 
     const isAtTop = () => window.scrollY <= 1;
@@ -63,7 +64,7 @@ export function ElasticScrollWrapper({ children }: ElasticScrollWrapperProps) {
       const pullingUp = e.deltaY > 0 && isAtBottom();
 
       if (pullingDown || pullingUp) {
-        rawPull = Math.max(-240, Math.min(240, rawPull - e.deltaY * 0.45));
+        rawPull = Math.max(-220, Math.min(220, rawPull - e.deltaY * 0.4));
         applyTransform(dampPull(rawPull), false);
         scheduleSnapBack(100);
       } else if (pullY !== 0) {
@@ -72,22 +73,25 @@ export function ElasticScrollWrapper({ children }: ElasticScrollWrapperProps) {
     };
 
     const onTouchStart = (e: TouchEvent) => {
-      if (prefersReducedMotion() || hasOpenModal()) return;
+      if (e.touches.length !== 1 || prefersReducedMotion() || hasOpenModal()) {
+        touchStartY = null;
+        return;
+      }
       touchStartY = e.touches[0]?.clientY ?? null;
     };
 
     const onTouchMove = (e: TouchEvent) => {
-      if (touchStartY === null || prefersReducedMotion() || hasOpenModal()) return;
+      if (touchStartY === null || e.touches.length !== 1 || prefersReducedMotion() || hasOpenModal()) return;
       const currentY = e.touches[0]?.clientY;
       if (currentY === undefined) return;
       const delta = currentY - touchStartY;
 
-      if (delta > 0 && isAtTop()) {
+      if ((delta > 0 && isAtTop()) || (delta < 0 && isAtBottom())) {
         rawPull = delta;
         applyTransform(dampPull(delta), false);
-      } else if (delta < 0 && isAtBottom()) {
-        rawPull = delta;
-        applyTransform(dampPull(delta), false);
+      } else if (pullY !== 0) {
+        applyTransform(0, true);
+        touchStartY = null;
       }
     };
 
@@ -123,7 +127,7 @@ export function ElasticScrollWrapper({ children }: ElasticScrollWrapperProps) {
   }, []);
 
   return (
-    <div ref={containerRef} className="min-h-screen flex flex-col">
+    <div ref={containerRef} className={className}>
       {children}
     </div>
   );

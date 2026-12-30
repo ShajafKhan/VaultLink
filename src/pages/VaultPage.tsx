@@ -1214,158 +1214,293 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto border-t border-b" style={{ borderColor: 'var(--border-hairline)' }}>
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr
-                  className="border-b text-xs font-medium"
-                  style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}
+          <>
+            {/* Mobile stacked file list: zero horizontal scrolling */}
+            <ul
+              className="md:hidden divide-y border-t border-b"
+              style={{ borderColor: 'var(--border-hairline)' }}
+            >
+              {filteredFiles.map((entry) => (
+                <li
+                  key={entry.id}
+                  className="py-3.5 space-y-2"
+                  style={{ borderColor: 'var(--border-hairline)' }}
                 >
-                  <th className="py-3 pr-4 font-medium">Name</th>
-                  <th className="py-3 px-4 font-medium whitespace-nowrap">Type</th>
-                  <th className="py-3 px-4 font-medium text-right whitespace-nowrap">Size</th>
-                  <th className="py-3 px-4 font-medium whitespace-nowrap hidden md:table-cell">Uploaded</th>
-                  <th className="py-3 pl-4 font-medium text-right whitespace-nowrap">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y" style={{ borderColor: 'var(--border-hairline)' }}>
-                {filteredFiles.map((entry) => (
-                  <tr
-                    key={entry.id}
-                    className="hover:bg-[var(--bg-surface)]"
-                    style={{ borderColor: 'var(--border-hairline)' }}
+                  {renamingId === entry.id ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={renameDraft}
+                        maxLength={255}
+                        onChange={(e) => setRenameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void handleRenameConfirm(entry.id);
+                          if (e.key === 'Escape') setRenamingId(null);
+                        }}
+                        autoFocus
+                        className="px-2.5 min-h-[44px] flex-1 min-w-[160px] radius-token border text-sm"
+                        style={{
+                          backgroundColor: 'var(--bg-canvas)',
+                          borderColor: 'var(--accent-primary)',
+                          color: 'var(--text-primary)',
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleRenameConfirm(entry.id)}
+                        className="btn-transition px-3 min-h-[44px] radius-token text-xs font-medium"
+                        style={{ backgroundColor: 'var(--accent-primary)', color: 'var(--accent-fg)' }}
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRenamingId(null)}
+                        className="btn-transition px-3 min-h-[44px] radius-token border text-xs"
+                        style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handlePreview(entry)}
+                      className="w-full text-sm font-medium inline-flex items-center gap-2.5 text-left min-h-[44px] min-w-0 hover:underline"
+                    >
+                      <FileTypeIcon
+                        mimeType={entry.mimeType}
+                        filename={entry.name}
+                        className="w-4 h-4 shrink-0 opacity-75"
+                      />
+                      <span className="truncate">{entry.name}</span>
+                    </button>
+                  )}
+
+                  <div
+                    className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-mono-tabular"
+                    style={{ color: 'var(--text-secondary)' }}
                   >
-                    <td className="py-2.5 pr-4 min-w-[200px] max-w-[340px]">
-                      {renamingId === entry.id ? (
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={renameDraft}
-                            maxLength={255}
-                            onChange={(e) => setRenameDraft(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') void handleRenameConfirm(entry.id);
-                              if (e.key === 'Escape') setRenamingId(null);
-                            }}
-                            autoFocus
-                            className="px-2.5 min-h-[44px] flex-1 min-w-0 radius-token border text-sm"
-                            style={{
-                              backgroundColor: 'var(--bg-canvas)',
-                              borderColor: 'var(--accent-primary)',
-                              color: 'var(--text-primary)',
-                            }}
-                          />
+                    <span>{getShortMimeLabel(entry.mimeType, entry.name)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{formatBytes(entry.size)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="tabular-nums">{formatDate(entry.uploadedAt)}</span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1 pt-0.5 -ml-2">
+                    <button
+                      type="button"
+                      onClick={() => void handlePreview(entry)}
+                      aria-label={`Preview ${entry.name}`}
+                      className="btn-transition px-2.5 min-h-[44px] radius-token text-xs font-medium hover:bg-[var(--bg-subtle)]"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      Preview
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDownload(entry)}
+                      aria-label={`Download ${entry.name}`}
+                      className="btn-transition inline-flex items-center gap-1.5 px-2.5 min-h-[44px] radius-token text-xs hover:bg-[var(--bg-subtle)]"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      <DownloadIcon className="w-4 h-4" />
+                      <span>Download</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRenamingId(entry.id);
+                        setRenameDraft(entry.name);
+                      }}
+                      disabled={actionBusy}
+                      className="btn-transition px-2.5 min-h-[44px] radius-token text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      Rename
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        replaceTargetIdRef.current = entry.id;
+                        replaceInputRef.current?.click();
+                      }}
+                      disabled={actionBusy}
+                      className="btn-transition px-2.5 min-h-[44px] radius-token text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      Replace
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteFileTarget(entry)}
+                      disabled={actionBusy}
+                      aria-label={`Delete ${entry.name}`}
+                      className="btn-transition inline-flex items-center justify-center min-w-[44px] min-h-[44px] radius-token hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                      style={{ color: 'var(--status-danger)' }}
+                    >
+                      <TrashIcon className="w-4 h-4" />
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+
+            {/* Desktop table: crisp aligned columns */}
+            <div className="hidden md:block border-t border-b" style={{ borderColor: 'var(--border-hairline)' }}>
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr
+                    className="border-b text-xs font-medium"
+                    style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}
+                  >
+                    <th className="py-3 pr-4 font-medium">Name</th>
+                    <th className="py-3 px-4 font-medium whitespace-nowrap">Type</th>
+                    <th className="py-3 px-4 font-medium text-right whitespace-nowrap">Size</th>
+                    <th className="py-3 px-4 font-medium whitespace-nowrap">Uploaded</th>
+                    <th className="py-3 pl-4 font-medium text-right whitespace-nowrap">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y" style={{ borderColor: 'var(--border-hairline)' }}>
+                  {filteredFiles.map((entry) => (
+                    <tr
+                      key={entry.id}
+                      className="hover:bg-[var(--bg-surface)]"
+                      style={{ borderColor: 'var(--border-hairline)' }}
+                    >
+                      <td className="py-2.5 pr-4 min-w-[180px] max-w-[340px]">
+                        {renamingId === entry.id ? (
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={renameDraft}
+                              maxLength={255}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') void handleRenameConfirm(entry.id);
+                                if (e.key === 'Escape') setRenamingId(null);
+                              }}
+                              autoFocus
+                              className="px-2.5 min-h-[44px] flex-1 min-w-0 radius-token border text-sm"
+                              style={{
+                                backgroundColor: 'var(--bg-canvas)',
+                                borderColor: 'var(--accent-primary)',
+                                color: 'var(--text-primary)',
+                              }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleRenameConfirm(entry.id)}
+                              className="btn-transition px-2.5 min-h-[44px] radius-token text-xs font-medium"
+                              style={{ backgroundColor: 'var(--accent-primary)', color: 'var(--accent-fg)' }}
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRenamingId(null)}
+                              className="btn-transition px-2.5 min-h-[44px] radius-token border text-xs"
+                              style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
                           <button
                             type="button"
-                            onClick={() => void handleRenameConfirm(entry.id)}
-                            className="btn-transition px-2.5 min-h-[44px] radius-token text-xs font-medium"
-                            style={{ backgroundColor: 'var(--accent-primary)', color: 'var(--accent-fg)' }}
+                            onClick={() => void handlePreview(entry)}
+                            className="text-sm font-medium inline-flex items-center gap-2.5 truncate max-w-full text-left hover:underline min-h-[44px]"
                           >
-                            Save
+                            <FileTypeIcon
+                              mimeType={entry.mimeType}
+                              filename={entry.name}
+                              className="w-4 h-4 shrink-0 opacity-75"
+                            />
+                            <span className="truncate">{entry.name}</span>
+                          </button>
+                        )}
+                      </td>
+                      <td
+                        className="py-2.5 px-4 text-xs font-mono-tabular whitespace-nowrap"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {getShortMimeLabel(entry.mimeType, entry.name)}
+                      </td>
+                      <td
+                        className="py-2.5 px-4 text-xs font-mono-tabular text-right whitespace-nowrap"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {formatBytes(entry.size)}
+                      </td>
+                      <td
+                        className="py-2.5 px-4 text-xs tabular-nums whitespace-nowrap"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {formatDate(entry.uploadedAt)}
+                      </td>
+                      <td className="py-2.5 pl-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void handlePreview(entry)}
+                            aria-label={`Preview ${entry.name}`}
+                            className="btn-transition px-2.5 min-h-[44px] radius-token text-xs font-medium hover:bg-[var(--bg-subtle)]"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            Preview
                           </button>
                           <button
                             type="button"
-                            onClick={() => setRenamingId(null)}
-                            className="btn-transition px-2.5 min-h-[44px] radius-token border text-xs"
-                            style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}
+                            onClick={() => void handleDownload(entry)}
+                            aria-label={`Download ${entry.name}`}
+                            className="btn-transition inline-flex items-center justify-center min-w-[44px] min-h-[44px] radius-token hover:bg-[var(--bg-subtle)]"
+                            style={{ color: 'var(--text-secondary)' }}
                           >
-                            Cancel
+                            <DownloadIcon className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRenamingId(entry.id);
+                              setRenameDraft(entry.name);
+                            }}
+                            disabled={actionBusy}
+                            className="btn-transition px-2.5 min-h-[44px] radius-token text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                            style={{ color: 'var(--text-secondary)' }}
+                          >
+                            Rename
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              replaceTargetIdRef.current = entry.id;
+                              replaceInputRef.current?.click();
+                            }}
+                            disabled={actionBusy}
+                            className="btn-transition px-2.5 min-h-[44px] radius-token text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                            style={{ color: 'var(--text-secondary)' }}
+                          >
+                            Replace
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteFileTarget(entry)}
+                            disabled={actionBusy}
+                            aria-label={`Delete ${entry.name}`}
+                            className="btn-transition inline-flex items-center justify-center min-w-[44px] min-h-[44px] radius-token hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                            style={{ color: 'var(--status-danger)' }}
+                          >
+                            <TrashIcon className="w-4 h-4" />
                           </button>
                         </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => void handlePreview(entry)}
-                          className="text-sm font-medium inline-flex items-center gap-2.5 truncate max-w-full text-left hover:underline min-h-[44px]"
-                        >
-                          <FileTypeIcon
-                            mimeType={entry.mimeType}
-                            filename={entry.name}
-                            className="w-4 h-4 shrink-0 opacity-75"
-                          />
-                          <span className="truncate">{entry.name}</span>
-                        </button>
-                      )}
-                    </td>
-                    <td
-                      className="py-2.5 px-4 text-xs font-mono-tabular whitespace-nowrap"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      {getShortMimeLabel(entry.mimeType, entry.name)}
-                    </td>
-                    <td
-                      className="py-2.5 px-4 text-xs font-mono-tabular text-right whitespace-nowrap"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      {formatBytes(entry.size)}
-                    </td>
-                    <td
-                      className="py-2.5 px-4 text-xs tabular-nums whitespace-nowrap hidden md:table-cell"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      {formatDate(entry.uploadedAt)}
-                    </td>
-                    <td className="py-2.5 pl-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => void handlePreview(entry)}
-                          aria-label={`Preview ${entry.name}`}
-                          className="btn-transition px-2.5 min-h-[44px] radius-token text-xs font-medium hover:bg-[var(--bg-subtle)]"
-                          style={{ color: 'var(--text-primary)' }}
-                        >
-                          Preview
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleDownload(entry)}
-                          aria-label={`Download ${entry.name}`}
-                          className="btn-transition inline-flex items-center justify-center min-w-[44px] min-h-[44px] radius-token hover:bg-[var(--bg-subtle)]"
-                          style={{ color: 'var(--text-secondary)' }}
-                        >
-                          <DownloadIcon className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRenamingId(entry.id);
-                            setRenameDraft(entry.name);
-                          }}
-                          disabled={actionBusy}
-                          className="btn-transition px-2.5 min-h-[44px] radius-token text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50"
-                          style={{ color: 'var(--text-secondary)' }}
-                        >
-                          Rename
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            replaceTargetIdRef.current = entry.id;
-                            replaceInputRef.current?.click();
-                          }}
-                          disabled={actionBusy}
-                          className="btn-transition px-2.5 min-h-[44px] radius-token text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50"
-                          style={{ color: 'var(--text-secondary)' }}
-                        >
-                          Replace
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteFileTarget(entry)}
-                          disabled={actionBusy}
-                          aria-label={`Delete ${entry.name}`}
-                          className="btn-transition inline-flex items-center justify-center min-w-[44px] min-h-[44px] radius-token hover:bg-[var(--bg-subtle)] disabled:opacity-50"
-                          style={{ color: 'var(--status-danger)' }}
-                        >
-                          <TrashIcon className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
 
