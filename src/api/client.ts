@@ -53,13 +53,29 @@ async function parseErrorResponse(res: Response): Promise<ApiError> {
   });
 }
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
+const PRODUCTION_API_BASE_URL = 'https://vaultlink-api.ucbuyer33.workers.dev';
+
+function getApiBaseUrl(): string {
+  const fromEnv = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
+  if (fromEnv) return fromEnv;
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (host === 'vaultlink-app.pages.dev' || host.endsWith('.vaultlink-app.pages.dev')) {
+      return PRODUCTION_API_BASE_URL;
+    }
+  }
+  return '';
+}
 
 function resolveApiUrl(url: string): string {
-  if (!API_BASE_URL || /^https?:\/\//i.test(url)) {
+  if (/^https?:\/\//i.test(url)) {
     return url;
   }
-  return `${API_BASE_URL}${url.startsWith('/') ? url : `/${url}`}`;
+  const base = getApiBaseUrl();
+  if (!base) {
+    return url;
+  }
+  return `${base}${url.startsWith('/') ? url : `/${url}`}`;
 }
 
 async function fetchWithTimeout(

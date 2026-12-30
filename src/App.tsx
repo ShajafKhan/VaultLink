@@ -149,6 +149,7 @@ function updateHeadMeta(route: AppRoute) {
 export interface AppShellProps {
   route: AppRoute;
   theme: Theme;
+  isSignedIn?: boolean;
   onNavigate: (path: string) => void;
   onToggleTheme: () => void;
   children: ReactNode;
@@ -157,6 +158,7 @@ export interface AppShellProps {
 export function AppShell({
   route,
   theme,
+  isSignedIn = false,
   onNavigate,
   onToggleTheme,
   children,
@@ -202,6 +204,49 @@ export function AppShell({
               </span>
               <span>VaultLink</span>
             </a>
+
+            {isSignedIn && (
+              <nav
+                aria-label="Primary navigation"
+                className="flex items-center gap-3 sm:gap-6 text-sm"
+              >
+                <a
+                  href="/new"
+                  onClick={(e) => {
+                    if (!shouldInterceptLink(e)) return;
+                    e.preventDefault();
+                    onNavigate('/new');
+                  }}
+                  aria-current={route.page === 'new' ? 'page' : undefined}
+                  className={`btn-transition whitespace-nowrap shrink-0 min-h-[44px] inline-flex items-center ${
+                    route.page === 'new' ? 'nav-link-active font-medium' : 'hover:underline'
+                  }`}
+                  style={{
+                    color: route.page === 'new' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  }}
+                >
+                  New Vault
+                </a>
+                <a
+                  href="/dashboard"
+                  onClick={(e) => {
+                    if (!shouldInterceptLink(e)) return;
+                    e.preventDefault();
+                    onNavigate('/dashboard');
+                  }}
+                  aria-current={route.page === 'dashboard' ? 'page' : undefined}
+                  className={`btn-transition whitespace-nowrap shrink-0 min-h-[44px] inline-flex items-center ${
+                    route.page === 'dashboard' ? 'nav-link-active font-medium' : 'hover:underline'
+                  }`}
+                  style={{
+                    color:
+                      route.page === 'dashboard' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  }}
+                >
+                  Dashboard
+                </a>
+              </nav>
+            )}
 
             <div className="flex items-center shrink-0">
               <button
