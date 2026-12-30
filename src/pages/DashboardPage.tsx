@@ -14,11 +14,7 @@ import {
 } from '../api/client';
 import { deriveVaultKeys } from '../crypto/engine';
 import { createPasskeyCredential } from '../lib/webauthn';
-import {
-  AUTH_ERROR_MESSAGES,
-  AuthOptionsPanel,
-  useAuthProviderConfig,
-} from '../components/AuthOptionsPanel';
+import { useAuthProviderConfig } from '../components/AuthOptionsPanel';
 import { Breadcrumb, shouldInterceptLink } from '../components/Breadcrumb';
 import { ConfirmModal } from '../components/ConfirmModal';
 import {
@@ -81,18 +77,6 @@ function formatDate(iso: string): string {
   });
 }
 
-function readAuthErrorFromUrl(): string | null {
-  if (typeof window === 'undefined') return null;
-  const params = new URLSearchParams(window.location.search);
-  const code = params.get('auth_error');
-  if (!code) return null;
-  params.delete('auth_error');
-  const nextSearch = params.toString();
-  const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
-  window.history.replaceState(null, '', nextUrl);
-  return AUTH_ERROR_MESSAGES[code] ?? 'Sign-in could not be completed. Please try again.';
-}
-
 export function DashboardPage({
   user = null,
   providers = [],
@@ -109,7 +93,6 @@ export function DashboardPage({
   const [loadingVaults, setLoadingVaults] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
-  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -125,13 +108,6 @@ export function DashboardPage({
   const [showLinkPassphrase, setShowLinkPassphrase] = useState(false);
   const [linking, setLinking] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const urlError = readAuthErrorFromUrl();
-    if (urlError) {
-      setAuthNotice(urlError);
-    }
-  }, []);
 
   useEffect(() => {
     let active = true;
@@ -183,6 +159,12 @@ export function DashboardPage({
       setLoadingVaults(false);
     }
   }, [user, onAuthChange]);
+
+  useEffect(() => {
+    if (authChecked && !user) {
+      onNavigate('/login');
+    }
+  }, [authChecked, user, onNavigate]);
 
   useEffect(() => {
     if (user) {
@@ -809,24 +791,21 @@ export function DashboardPage({
           ) : null}
         </section>
       ) : (
-        <div className="space-y-6">
-          <p className="text-sm max-w-[64ch]" style={{ color: 'var(--text-secondary)' }}>
-            Sign in to keep track of vault links you create or link later, and delete them anytime. Signing in with the same verified email across providers links to one account automatically.
+        <div className="space-y-4">
+          <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+            Redirecting to log in...
           </p>
-          <p className="text-sm max-w-[64ch]" style={{ color: 'var(--text-secondary)' }}>
-            VaultLink stays zero-knowledge: passphrases, encryption keys, and plaintext filenames are never stored on the server, even when signed in.
-          </p>
-          <AuthOptionsPanel
-            mode="login"
-            providers={providerConfig}
-            notice={authNotice}
-            onNoticeChange={setAuthNotice}
-            onSignedIn={(nextUser, linkedProviders) => {
-              onAuthChange?.(nextUser, linkedProviders);
-              setStatusMessage('Signed in with passkey.');
+          <a
+            href="/login"
+            onClick={(e) => {
+              if (!shouldInterceptLink(e)) return;
+              e.preventDefault();
+              onNavigate('/login');
             }}
-            onNavigate={onNavigate}
-          />
+            className={buttonVariants()}
+          >
+            Go to Log in
+          </a>
         </div>
       )}
 
