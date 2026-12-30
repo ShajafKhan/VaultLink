@@ -4,8 +4,8 @@
   "description": "Zero-knowledge passphrase-encrypted cloud folders directly in your browser.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0d1117",
-  "theme_color": "#4ab892",
+  "background_color": "#0d1118",
+  "theme_color": "#161a24",
   "icons": [
     {
       "src": "/favicon.svg",

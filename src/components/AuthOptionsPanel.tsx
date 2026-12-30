@@ -10,7 +10,7 @@ import {
 import { getPasskeyAssertion, isWebAuthnSupported } from '../lib/webauthn';
 import { emailMagicLinkRequestSchema, type AuthProvider, type AuthUser } from '../shared/schemas';
 import { shouldInterceptLink } from './Breadcrumb';
-import { AlertTriangleIcon, KeyIcon } from './Icons';
+import { AlertTriangleIcon, GitHubIcon, GoogleIcon, KeyIcon } from './Icons';
 import { Button, buttonVariants } from './ui/button';
 import { Input } from './ui/input';
 import { Skeleton } from './ui/skeleton';
@@ -154,12 +154,13 @@ export function AuthOptionsPanel({
 
   if (providers.googleEnabled === null) {
     return (
-      <div className="space-y-4" aria-busy="true">
+      <div className="space-y-3" aria-busy="true">
         <p role="status" className="sr-only">
           Loading sign-in options...
         </p>
-        <Skeleton className="h-11 w-56 max-w-full" />
-        <Skeleton className="h-11 w-48 max-w-full" />
+        <Skeleton className="h-11 w-full" />
+        <Skeleton className="h-11 w-full" />
+        <Skeleton className="h-11 w-full" />
       </div>
     );
   }
@@ -178,7 +179,7 @@ export function AuthOptionsPanel({
               e.preventDefault();
               onNavigate('/new');
             }}
-            className={buttonVariants()}
+            className={buttonVariants({ className: 'w-full sm:w-auto' })}
           >
             Create a Vault
           </a>
@@ -189,7 +190,7 @@ export function AuthOptionsPanel({
               e.preventDefault();
               onNavigate('/');
             }}
-            className={buttonVariants({ variant: 'outline' })}
+            className={buttonVariants({ variant: 'outline', className: 'w-full sm:w-auto' })}
           >
             Back to Overview
           </a>
@@ -198,15 +199,137 @@ export function AuthOptionsPanel({
     );
   }
 
+  const hasOAuthOrPasskey =
+    Boolean(providers.googleEnabled) ||
+    providers.githubEnabled ||
+    (mode === 'login' && hasPasskeyOption);
+
+  const showDivider = providers.emailAuthEnabled && hasOAuthOrPasskey;
+
+  const providerButtons = hasOAuthOrPasskey ? (
+    <div className="space-y-2.5">
+      {providers.googleEnabled && (
+        <a
+          href={getGoogleLoginUrl()}
+          className={buttonVariants({
+            variant: providers.emailAuthEnabled ? 'outline' : 'default',
+            className: 'w-full font-medium',
+          })}
+        >
+          <GoogleIcon className="w-4 h-4 shrink-0" />
+          <span>Continue with Google</span>
+        </a>
+      )}
+      {providers.githubEnabled && (
+        <a
+          href={getGitHubLoginUrl()}
+          className={buttonVariants({
+            variant: !providers.emailAuthEnabled && !providers.googleEnabled ? 'default' : 'outline',
+            className: 'w-full font-medium',
+          })}
+        >
+          <GitHubIcon className="w-4 h-4 shrink-0" />
+          <span>Continue with GitHub</span>
+        </a>
+      )}
+      {mode === 'login' && hasPasskeyOption && (
+        <Button
+          type="button"
+          variant={
+            !providers.emailAuthEnabled && !providers.googleEnabled && !providers.githubEnabled
+              ? 'default'
+              : 'outline'
+          }
+          className="w-full font-medium"
+          disabled={passkeyBusy}
+          onClick={() => void handlePasskeySignIn()}
+        >
+          <KeyIcon className="w-4 h-4 shrink-0" />
+          <span>{passkeyBusy ? 'Verifying...' : 'Continue with Passkey'}</span>
+        </Button>
+      )}
+    </div>
+  ) : null;
+
+  const emailSection = providers.emailAuthEnabled ? (
+    <form onSubmit={(e) => void handleEmailSubmit(e)} noValidate className="space-y-4">
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor={`magic-link-${mode}`} className="text-sm font-medium">
+            Email address
+          </label>
+          {mode === 'login' && (
+            <a
+              href="/forgot-password"
+              onClick={(e) => {
+                if (!shouldInterceptLink(e)) return;
+                e.preventDefault();
+                onNavigate('/forgot-password');
+              }}
+              className="text-xs font-medium hover:underline"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              Lost passphrase?
+            </a>
+          )}
+        </div>
+        <Input
+          id={`magic-link-${mode}`}
+          type="email"
+          inputMode="email"
+          autoComplete="email"
+          value={emailInput}
+          disabled={sendingEmail || emailSent}
+          onChange={(e) => {
+            setEmailInput(e.target.value);
+            if (errorText) setError(null);
+          }}
+          placeholder="Enter your email address"
+        />
+      </div>
+
+      {emailSent ? (
+        <p className="text-sm text-center py-1" role="status" style={{ color: 'var(--status-success)' }}>
+          Check your inbox for a one-time sign-in link (valid for 15 minutes).
+        </p>
+      ) : (
+        <Button type="submit" size="lg" className="w-full" disabled={sendingEmail}>
+          {sendingEmail
+            ? 'Sending link...'
+            : mode === 'signup'
+              ? 'Create an account'
+              : 'Send sign-in link'}
+        </Button>
+      )}
+
+      <p className="text-xs text-center" style={{ color: 'var(--text-muted)' }}>
+        Passwordless sign-in sends a one-time link to your email so your account stays separate from vault passphrases.
+      </p>
+    </form>
+  ) : null;
+
+  const orDivider = showDivider ? (
+    <div className="relative flex items-center py-1" aria-hidden="true">
+      <div className="flex-1 border-t" style={{ borderColor: 'var(--border-hairline)' }} />
+      <span
+        className="px-3 text-[11px] font-medium uppercase tracking-[0.06em]"
+        style={{ color: 'var(--text-muted)' }}
+      >
+        OR
+      </span>
+      <div className="flex-1 border-t" style={{ borderColor: 'var(--border-hairline)' }} />
+    </div>
+  ) : null;
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {errorText && (
         <div
           role="alert"
-          className="flex items-start gap-3 p-4 border radius-token text-sm"
+          className="flex items-start gap-3 p-3.5 border radius-token text-sm"
           style={{
             borderColor: 'var(--status-danger)',
-            backgroundColor: 'var(--bg-surface)',
+            backgroundColor: 'var(--bg-subtle)',
             color: 'var(--text-primary)',
           }}
         >
@@ -215,72 +338,18 @@ export function AuthOptionsPanel({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-3">
-        {providers.googleEnabled && (
-          <a href={getGoogleLoginUrl()} className={buttonVariants()}>
-            {mode === 'signup' ? 'Sign up with Google' : 'Continue with Google'}
-          </a>
-        )}
-        {providers.githubEnabled && (
-          <a
-            href={getGitHubLoginUrl()}
-            className={buttonVariants({ variant: providers.googleEnabled ? 'secondary' : 'default' })}
-          >
-            {mode === 'signup' ? 'Sign up with GitHub' : 'Continue with GitHub'}
-          </a>
-        )}
-        {mode === 'login' && hasPasskeyOption && (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={passkeyBusy}
-            onClick={() => void handlePasskeySignIn()}
-          >
-            <KeyIcon className="w-4 h-4" />
-            {passkeyBusy ? 'Verifying...' : 'Sign in with Passkey'}
-          </Button>
-        )}
-      </div>
-
-      {providers.emailAuthEnabled && (
-        <form
-          onSubmit={(e) => void handleEmailSubmit(e)}
-          noValidate
-          className="space-y-3 pt-5 border-t max-w-md"
-          style={{ borderColor: 'var(--border-hairline)' }}
-        >
-          <label htmlFor={`magic-link-${mode}`} className="block text-sm font-medium">
-            {mode === 'signup' ? 'Sign up with email link' : 'Sign in with email link'}
-          </label>
-          {emailSent ? (
-            <p className="text-sm" role="status" style={{ color: 'var(--status-success)' }}>
-              Check your inbox for a one-time sign-in link (valid for 15 minutes).
-            </p>
-          ) : (
-            <div className="flex flex-wrap items-stretch gap-2">
-              <Input
-                id={`magic-link-${mode}`}
-                type="email"
-                inputMode="email"
-                autoComplete="email"
-                value={emailInput}
-                disabled={sendingEmail}
-                onChange={(e) => {
-                  setEmailInput(e.target.value);
-                  if (errorText) setError(null);
-                }}
-                placeholder="you@example.com"
-                className="flex-1 min-w-[200px]"
-              />
-              <Button type="submit" variant="secondary" disabled={sendingEmail}>
-                {sendingEmail ? 'Sending...' : 'Send Link'}
-              </Button>
-            </div>
-          )}
-          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            Passwordless sign-in sends a single-use link to your email so you never confuse an account password with your vault encryption passphrase.
-          </p>
-        </form>
+      {mode === 'login' ? (
+        <>
+          {emailSection}
+          {orDivider}
+          {providerButtons}
+        </>
+      ) : (
+        <>
+          {providerButtons}
+          {orDivider}
+          {emailSection}
+        </>
       )}
 
       {showSecondaryLinks && (

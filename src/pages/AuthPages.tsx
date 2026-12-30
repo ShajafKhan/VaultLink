@@ -8,7 +8,7 @@ import {
 import { getRouteMeta } from '../shared/seo';
 import { AuthOptionsPanel, useAuthProviderConfig } from '../components/AuthOptionsPanel';
 import { Breadcrumb, shouldInterceptLink } from '../components/Breadcrumb';
-import { AlertTriangleIcon, FolderLockIcon, ShieldCheckIcon } from '../components/Icons';
+import { AlertTriangleIcon, FolderLockIcon, LogInIcon, ShieldCheckIcon, UserPlusIcon } from '../components/Icons';
 import { Button, buttonVariants } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 
@@ -16,6 +16,76 @@ interface AuthPageProps {
   user?: AuthUser | null;
   onAuthChange?: (user: AuthUser | null, providers?: AuthProvider[]) => void;
   onNavigate: (path: string) => void;
+}
+
+function AuthModeSwitcher({
+  mode,
+  onNavigate,
+}: {
+  mode: 'login' | 'signup';
+  onNavigate: (path: string) => void;
+}) {
+  return (
+    <nav
+      aria-label="Account access mode"
+      className="mx-auto inline-flex items-center gap-1 p-1 border radius-token"
+      style={{
+        backgroundColor: 'var(--bg-subtle)',
+        borderColor: 'var(--border-hairline)',
+      }}
+    >
+      <a
+        href="/login"
+        aria-current={mode === 'login' ? 'page' : undefined}
+        onClick={(e) => {
+          if (!shouldInterceptLink(e)) return;
+          e.preventDefault();
+          onNavigate('/login');
+        }}
+        className="btn-transition inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-[5px] text-sm font-medium whitespace-nowrap"
+        style={
+          mode === 'login'
+            ? {
+                backgroundColor: 'var(--bg-surface)',
+                color: 'var(--text-primary)',
+                border: '1px solid var(--border-hairline)',
+              }
+            : {
+                color: 'var(--text-secondary)',
+                border: '1px solid transparent',
+              }
+        }
+      >
+        <LogInIcon className="w-4 h-4 shrink-0" />
+        <span>Login</span>
+      </a>
+      <a
+        href="/signup"
+        aria-current={mode === 'signup' ? 'page' : undefined}
+        onClick={(e) => {
+          if (!shouldInterceptLink(e)) return;
+          e.preventDefault();
+          onNavigate('/signup');
+        }}
+        className="btn-transition inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-[5px] text-sm font-medium whitespace-nowrap"
+        style={
+          mode === 'signup'
+            ? {
+                backgroundColor: 'var(--bg-surface)',
+                color: 'var(--text-primary)',
+                border: '1px solid var(--border-hairline)',
+              }
+            : {
+                color: 'var(--text-secondary)',
+                border: '1px solid transparent',
+              }
+        }
+      >
+        <UserPlusIcon className="w-4 h-4 shrink-0" />
+        <span>Sign Up</span>
+      </a>
+    </nav>
+  );
 }
 
 export function LoginPage({ user = null, onAuthChange, onNavigate }: AuthPageProps) {
@@ -28,54 +98,122 @@ export function LoginPage({ user = null, onAuthChange, onNavigate }: AuthPagePro
   }
 
   return (
-    <div className="max-w-[580px] space-y-6 handoff-in">
-      <div className="space-y-3">
+    <div className="max-w-[440px] mx-auto space-y-5 handoff-in py-2 sm:py-6">
+      <div className="sr-only">
         <Breadcrumb items={breadcrumbs} onNavigate={onNavigate} />
-        <h1 className="text-2xl sm:text-3xl font-semibold">Log in to VaultLink</h1>
-        <p className="text-sm max-w-[58ch]" style={{ color: 'var(--text-secondary)' }}>
-          Access your optional dashboard to track vault links, attach existing vaults with their passphrase, and delete expired or unwanted folders.
-        </p>
+        <h1>Log in to VaultLink</h1>
       </div>
 
-      {user ? (
-        <div
-          className="border radius-token p-6 space-y-4"
-          style={{
-            borderColor: 'var(--border-hairline)',
-            backgroundColor: 'var(--bg-surface)',
-          }}
-        >
-          <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-            Signed in as <span className="font-mono" style={{ color: 'var(--text-primary)' }}>{user.email}</span>.
-          </p>
-          <a
-            href="/dashboard"
-            onClick={(e) => {
-              if (!shouldInterceptLink(e)) return;
-              e.preventDefault();
-              onNavigate('/dashboard');
-            }}
-            className={buttonVariants()}
-          >
-            Go to Dashboard
-          </a>
+      <section
+        aria-label="Log in"
+        className="border rounded-[12px] overflow-hidden"
+        style={{
+          borderColor: 'var(--border-hairline)',
+          backgroundColor: 'var(--bg-surface)',
+        }}
+      >
+        <div className="px-6 sm:px-8 pt-7 pb-7 space-y-6">
+          <div className="flex flex-col items-center text-center space-y-3">
+            <AuthModeSwitcher mode="login" onNavigate={onNavigate} />
+            <p className="text-sm max-w-[38ch]" style={{ color: 'var(--text-secondary)' }}>
+              Access your optional dashboard to track vault links and manage expiry.
+            </p>
+          </div>
+
+          {user ? (
+            <div className="space-y-4 text-center">
+              <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+                Signed in as{' '}
+                <span className="font-mono" style={{ color: 'var(--text-primary)' }}>
+                  {user.email}
+                </span>
+                .
+              </p>
+              <a
+                href="/dashboard"
+                onClick={(e) => {
+                  if (!shouldInterceptLink(e)) return;
+                  e.preventDefault();
+                  onNavigate('/dashboard');
+                }}
+                className={buttonVariants({ size: 'lg', className: 'w-full' })}
+              >
+                Go to Dashboard
+              </a>
+            </div>
+          ) : (
+            <AuthOptionsPanel
+              mode="login"
+              providers={providers}
+              onSignedIn={handleSignedIn}
+              onNavigate={onNavigate}
+              showSecondaryLinks={false}
+            />
+          )}
         </div>
-      ) : (
-        <>
-          <AuthOptionsPanel
-            mode="login"
-            providers={providers}
-            onSignedIn={handleSignedIn}
-            onNavigate={onNavigate}
-          />
-          <p className="text-xs flex items-start gap-2 pt-2" style={{ color: 'var(--text-muted)' }}>
-            <ShieldCheckIcon className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>
-              VaultLink stays zero-knowledge: passphrases, encryption keys, and plaintext filenames never leave your browser, even when signed in.
-            </span>
-          </p>
-        </>
-      )}
+
+        {!user && (
+          <div
+            className="border-t px-6 py-4 text-center text-sm"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            Don&apos;t have an account yet?{' '}
+            <a
+              href="/signup"
+              onClick={(e) => {
+                if (!shouldInterceptLink(e)) return;
+                e.preventDefault();
+                onNavigate('/signup');
+              }}
+              className="font-medium underline underline-offset-4 hover:opacity-80"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              Sign up
+            </a>
+          </div>
+        )}
+      </section>
+
+      <div className="space-y-3 px-1 text-center">
+        {!user && (
+          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-xs">
+            <a
+              href="/forgot-password"
+              onClick={(e) => {
+                if (!shouldInterceptLink(e)) return;
+                e.preventDefault();
+                onNavigate('/forgot-password');
+              }}
+              className="underline underline-offset-4 min-h-[44px] inline-flex items-center hover:opacity-80"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              Forgot password or passphrase?
+            </a>
+            <a
+              href="/new"
+              onClick={(e) => {
+                if (!shouldInterceptLink(e)) return;
+                e.preventDefault();
+                onNavigate('/new');
+              }}
+              className="underline underline-offset-4 min-h-[44px] inline-flex items-center hover:opacity-80"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              Continue without account
+            </a>
+          </div>
+        )}
+        <p className="text-xs flex items-start justify-center gap-2 text-left sm:text-center" style={{ color: 'var(--text-muted)' }}>
+          <ShieldCheckIcon className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>
+            Zero-knowledge guarantee: passphrases, keys, and filenames never leave your browser, even when signed in.
+          </span>
+        </p>
+      </div>
     </div>
   );
 }
@@ -90,70 +228,121 @@ export function SignupPage({ user = null, onAuthChange, onNavigate }: AuthPagePr
   }
 
   return (
-    <div className="max-w-[580px] space-y-6 handoff-in">
-      <div className="space-y-3">
+    <div className="max-w-[440px] mx-auto space-y-5 handoff-in py-2 sm:py-6">
+      <div className="sr-only">
         <Breadcrumb items={breadcrumbs} onNavigate={onNavigate} />
-        <h1 className="text-2xl sm:text-3xl font-semibold">Create your VaultLink account</h1>
-        <p className="text-sm max-w-[58ch]" style={{ color: 'var(--text-secondary)' }}>
-          Accounts are 100% optional and passwordless. Your first sign-in creates your account automatically. Signing in later with the same verified email across providers links to one account.
-        </p>
+        <h1>Create your VaultLink account</h1>
       </div>
 
-      {user ? (
-        <div
-          className="border radius-token p-6 space-y-4"
-          style={{
-            borderColor: 'var(--border-hairline)',
-            backgroundColor: 'var(--bg-surface)',
-          }}
-        >
-          <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-            You are already signed in as{' '}
-            <span className="font-mono" style={{ color: 'var(--text-primary)' }}>{user.email}</span>.
-          </p>
-          <a
-            href="/dashboard"
-            onClick={(e) => {
-              if (!shouldInterceptLink(e)) return;
-              e.preventDefault();
-              onNavigate('/dashboard');
-            }}
-            className={buttonVariants()}
-          >
-            Open Dashboard
-          </a>
+      <section
+        aria-label="Sign up"
+        className="border rounded-[12px] overflow-hidden"
+        style={{
+          borderColor: 'var(--border-hairline)',
+          backgroundColor: 'var(--bg-surface)',
+        }}
+      >
+        <div className="px-6 sm:px-8 pt-7 pb-7 space-y-6">
+          <div className="flex flex-col items-center text-center space-y-3">
+            <AuthModeSwitcher mode="signup" onNavigate={onNavigate} />
+            <p className="text-sm max-w-[38ch]" style={{ color: 'var(--text-secondary)' }}>
+              Accounts are optional and passwordless. Same verified email links across providers.
+            </p>
+          </div>
+
+          {user ? (
+            <div className="space-y-4 text-center">
+              <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+                You are already signed in as{' '}
+                <span className="font-mono" style={{ color: 'var(--text-primary)' }}>
+                  {user.email}
+                </span>
+                .
+              </p>
+              <a
+                href="/dashboard"
+                onClick={(e) => {
+                  if (!shouldInterceptLink(e)) return;
+                  e.preventDefault();
+                  onNavigate('/dashboard');
+                }}
+                className={buttonVariants({ size: 'lg', className: 'w-full' })}
+              >
+                Open Dashboard
+              </a>
+            </div>
+          ) : (
+            <AuthOptionsPanel
+              mode="signup"
+              providers={providers}
+              onSignedIn={handleSignedIn}
+              onNavigate={onNavigate}
+              showSecondaryLinks={false}
+            />
+          )}
         </div>
-      ) : (
-        <>
-          <AuthOptionsPanel
-            mode="signup"
-            providers={providers}
-            onSignedIn={handleSignedIn}
-            onNavigate={onNavigate}
-          />
-          <dl
-            className="divide-y border-t border-b text-xs"
-            style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}
+
+        {!user && (
+          <div
+            className="border-t px-6 py-4 text-center text-sm"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-secondary)',
+            }}
           >
-            <div className="py-3 grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4" style={{ borderColor: 'var(--border-hairline)' }}>
-              <dt className="sm:col-span-4 font-medium" style={{ color: 'var(--text-primary)' }}>
-                Stored on server
-              </dt>
-              <dd className="sm:col-span-8">
-                Verified email, linked auth identity, and opaque vault metadata (ID, byte size, expiry).
-              </dd>
-            </div>
-            <div className="py-3 grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4" style={{ borderColor: 'var(--border-hairline)' }}>
-              <dt className="sm:col-span-4 font-medium" style={{ color: 'var(--text-primary)' }}>
-                Never stored
-              </dt>
-              <dd className="sm:col-span-8">
-                Vault passphrases, derived encryption keys, decrypted files, filenames, and MIME types.
-              </dd>
-            </div>
-          </dl>
-        </>
-      )}
+            Already have an account?{' '}
+            <a
+              href="/login"
+              onClick={(e) => {
+                if (!shouldInterceptLink(e)) return;
+                e.preventDefault();
+                onNavigate('/login');
+              }}
+              className="font-medium underline underline-offset-4 hover:opacity-80"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              Login
+            </a>
+          </div>
+        )}
+      </section>
+
+      <div className="space-y-3 px-1">
+        {!user && (
+          <div className="text-center">
+            <a
+              href="/new"
+              onClick={(e) => {
+                if (!shouldInterceptLink(e)) return;
+                e.preventDefault();
+                onNavigate('/new');
+              }}
+              className="text-xs underline underline-offset-4 min-h-[44px] inline-flex items-center hover:opacity-80"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              Continue without account
+            </a>
+          </div>
+        )}
+        <dl
+          className="divide-y border-t border-b text-xs"
+          style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}
+        >
+          <div className="py-2.5 flex flex-col gap-0.5 sm:flex-row sm:justify-between sm:gap-4">
+            <dt className="font-medium shrink-0" style={{ color: 'var(--text-primary)' }}>
+              Stored on server
+            </dt>
+            <dd className="sm:text-right">Verified email &amp; opaque vault metadata.</dd>
+          </div>
+          <div className="py-2.5 flex flex-col gap-0.5 sm:flex-row sm:justify-between sm:gap-4">
+            <dt className="font-medium shrink-0" style={{ color: 'var(--text-primary)' }}>
+              Never stored
+            </dt>
+            <dd className="sm:text-right">Passphrases, keys, files, or filenames.</dd>
+          </div>
+        </dl>
+      </div>
     </div>
   );
 }
