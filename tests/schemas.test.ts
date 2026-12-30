@@ -205,4 +205,26 @@ describe('src/shared/schemas', () => {
     expect(slugifyFolderName('  Travel Documents 2026!  ')).toBe('travel-documents-2026');
     expect(slugifyFolderName('---My__Folder---')).toBe('my-folder');
   });
+
+  it('supports optional encrypted note in vaultManifestSchema', () => {
+    expect(
+      vaultManifestSchema.safeParse({
+        version: 1,
+        canary: CANARY_VALUE,
+        vaultName: 'Quick Note',
+        note: 'API_KEY=secret',
+        files: [],
+      }).success
+    ).toBe(true);
+
+    expect(
+      vaultManifestSchema.safeParse({
+        version: 1,
+        canary: CANARY_VALUE,
+        vaultName: 'Too Long',
+        note: 'x'.repeat(50_001),
+        files: [],
+      }).success
+    ).toBe(false);
+  });
 });

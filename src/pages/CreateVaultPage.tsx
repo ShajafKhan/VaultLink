@@ -29,6 +29,7 @@ import {
   formatTtlLabel,
   GCM_TAG_OVERHEAD_BYTES,
   MAX_FILE_BYTES,
+  MAX_NOTE_CHARS,
   MAX_VAULT_BYTES,
   MIN_PASSPHRASE_LENGTH,
   slugifyFolderName,
@@ -40,6 +41,7 @@ import {
   CloseIcon,
   EyeIcon,
   EyeOffIcon,
+  FileTextIcon,
   FileTypeIcon,
   FolderLockIcon,
   KeyIcon,
@@ -72,6 +74,7 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
   const dropzoneRef = useRef<HTMLDivElement>(null);
   const dragDepthRef = useRef(0);
   const [queuedFiles, setQueuedFiles] = useState<QueuedFile[]>([]);
+  const [pastedText, setPastedText] = useState('');
   const [vaultName, setVaultName] = useState('');
   const [customSlug, setCustomSlug] = useState('');
   const [passphrase, setPassphrase] = useState('');
@@ -257,8 +260,10 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
     const validSlug = validateSlug(customSlug);
     const validPass = validatePassphrase(passphrase);
     const hasFiles = queuedFiles.length > 0;
-    if (!hasFiles) {
-      setFileError('Add at least one file before creating a vault.');
+    const hasNote = pastedText.trim().length > 0;
+    const hasContent = hasFiles || hasNote;
+    if (!hasContent) {
+      setFileError('Add at least one file or paste text before creating a vault.');
     }
     if (!validSlug) {
       document.getElementById('vault-slug-input')?.focus();
@@ -268,7 +273,7 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
       document.getElementById('vault-passphrase-input')?.focus();
       return;
     }
-    if (!hasFiles) {
+    if (!hasContent) {
       dropzoneRef.current?.focus();
       return;
     }
@@ -302,6 +307,7 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
         version: 1 as const,
         canary: CANARY_VALUE as typeof CANARY_VALUE,
         vaultName: cleanVaultName,
+        ...(hasNote ? { note: pastedText } : {}),
         files: [] as ManifestFileEntry[],
       };
       const initialEncrypted = await encryptManifest(encryptionKey, initialManifest);
@@ -358,6 +364,7 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
         version: 1 as const,
         canary: CANARY_VALUE as typeof CANARY_VALUE,
         vaultName: cleanVaultName,
+        ...(hasNote ? { note: pastedText } : {}),
         files: committedEntries,
       };
       const finalEncrypted = await encryptManifest(encryptionKey, finalManifest);
@@ -372,6 +379,7 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
       setProgressDone(true);
       setStatusMessage('Vault created and ready to share.');
       setQueuedFiles([]);
+      setPastedText('');
       setPassphrase('');
       setVaultName('');
       setCustomSlug('');
@@ -631,6 +639,36 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
               </ul>
             </div>
           )}
+
+          {/* Paste Text Option */}
+          <div className="space-y-2 pt-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <label htmlFor="vault-paste-text" className="text-sm font-semibold flex items-center gap-2">
+                <FileTextIcon className="w-4 h-4" />
+                <span>Paste text</span>
+                <span className="font-normal text-xs" style={{ color: 'var(--text-muted)' }}>
+                  (optional, shown directly on decrypt)
+                </span>
+              </label>
+              <span className="text-xs font-mono-tabular" style={{ color: 'var(--text-muted)' }}>
+                {pastedText.length.toLocaleString()} / {MAX_NOTE_CHARS.toLocaleString()}
+              </span>
+            </div>
+            <textarea
+              id="vault-paste-text"
+              rows={4}
+              maxLength={MAX_NOTE_CHARS}
+              value={pastedText}
+              disabled={busy}
+              onChange={(e) => {
+                setPastedText(e.target.value);
+                if (e.target.value.trim() && fileError) setFileError(null);
+              }}
+              placeholder="Paste notes, snippets, links, or secrets to encrypt alongside or instead of files..."
+              className="w-full px-3.5 py-3 radius-token border text-sm font-mono-tabular resize-y transition-colors duration-150 bg-[var(--bg-surface)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--text-muted)] disabled:opacity-60"
+              style={{ borderColor: 'var(--border-hairline)' }}
+            />
+          </div>
         </div>
 
         {/* Right Column: Settings, Custom URL, Passphrase, Expiration, Progress Submit */}

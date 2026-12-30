@@ -123,10 +123,13 @@ export const manifestFileEntrySchema = z.object({
 
 export type ManifestFileEntry = z.infer<typeof manifestFileEntrySchema>;
 
+export const MAX_NOTE_CHARS = 50_000;
+
 export const vaultManifestSchema = z.object({
   version: z.literal(1),
   canary: z.literal(CANARY_VALUE),
   vaultName: z.string().trim().min(1).max(120),
+  note: z.string().max(MAX_NOTE_CHARS).optional(),
   files: z.array(manifestFileEntrySchema).max(2000),
 });
 

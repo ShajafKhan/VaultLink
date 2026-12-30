@@ -21,9 +21,12 @@ import {
   FolderOpen,
   FolderPlus,
   KeyRound,
+  LayoutGrid,
   Link2,
+  List,
   Lock,
   Moon,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -146,6 +149,22 @@ export function FlagIcon({ className = 'w-4 h-4' }: IconProps) {
 
 export function PlusIcon({ className = 'w-4 h-4' }: IconProps) {
   return <Plus className={className} aria-hidden="true" />;
+}
+
+export function FileTextIcon({ className = 'w-4 h-4' }: IconProps) {
+  return <FileText className={className} aria-hidden="true" />;
+}
+
+export function LayoutGridIcon({ className = 'w-4 h-4' }: IconProps) {
+  return <LayoutGrid className={className} aria-hidden="true" />;
+}
+
+export function ListIcon({ className = 'w-4 h-4' }: IconProps) {
+  return <List className={className} aria-hidden="true" />;
+}
+
+export function PencilIcon({ className = 'w-4 h-4' }: IconProps) {
+  return <Pencil className={className} aria-hidden="true" />;
 }
 
 export function FileTypeIcon({

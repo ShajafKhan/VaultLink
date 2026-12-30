@@ -30,6 +30,7 @@ import {
   CANARY_VALUE,
   GCM_TAG_OVERHEAD_BYTES,
   MAX_FILE_BYTES,
+  MAX_NOTE_CHARS,
   MAX_VAULT_BYTES,
   type AccessVaultResponse,
   type ManifestFileEntry,
@@ -37,13 +38,19 @@ import {
 } from '../shared/schemas';
 import { ConfirmModal } from '../components/ConfirmModal';
 import {
+  CheckIcon,
+  CopyIcon,
   DownloadIcon,
   EyeIcon,
   EyeOffIcon,
+  FileTextIcon,
   FileTypeIcon,
   FlagIcon,
   FolderOpenIcon,
+  LayoutGridIcon,
+  ListIcon,
   LockIcon,
+  PencilIcon,
   RefreshIcon,
   SearchIcon,
   ShareIcon,
@@ -68,13 +75,16 @@ interface VaultPageProps {
 }
 
 type SortKey = 'name' | 'size' | 'date';
+type ViewMode = 'folder' | 'list';
 
-function readInitialQuery(): { q: string; sort: SortKey } {
+function readInitialQuery(): { q: string; sort: SortKey; view: ViewMode } {
   const params = new URLSearchParams(window.location.search);
   const q = params.get('q') ?? '';
   const rawSort = params.get('sort');
   const sort: SortKey = rawSort === 'size' || rawSort === 'date' ? rawSort : 'name';
-  return { q, sort };
+  const rawView = params.get('view');
+  const view: ViewMode = rawView === 'list' ? 'list' : 'folder';
+  return { q, sort, view };
 }
 
 export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
@@ -107,9 +117,13 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
 
   const [searchQuery, setSearchQuery] = useState(() => readInitialQuery().q);
   const [sortBy, setSortBy] = useState<SortKey>(() => readInitialQuery().sort);
+  const [viewMode, setViewMode] = useState<ViewMode>(() => readInitialQuery().view);
 
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
+  const [editingNote, setEditingNote] = useState(false);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [noteCopied, setNoteCopied] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
 
@@ -168,6 +182,9 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     setStatusMessage('');
     setEditingTitle(false);
     setTitleDraft('');
+    setEditingNote(false);
+    setNoteDraft('');
+    setNoteCopied(false);
     setRenamingId(null);
     setRenameDraft('');
     setShareOpen(false);
@@ -272,12 +289,17 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
       } else {
         params.delete('sort');
       }
+      if (viewMode !== 'folder') {
+        params.set('view', viewMode);
+      } else {
+        params.delete('view');
+      }
       const qs = params.toString();
       const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}`;
       window.history.replaceState(null, '', nextUrl);
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [searchQuery, sortBy, manifest]);
+  }, [searchQuery, sortBy, viewMode, manifest]);
 
   async function handleDecryptSubmit(e: FormEvent) {
     e.preventDefault();
@@ -458,6 +480,42 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
       setWorkspaceError(err instanceof ApiError ? err.message : 'Failed to update folder label.');
     } finally {
       setActionBusy(false);
+    }
+  }
+
+  async function handleSaveNote() {
+    if (!manifest || actionBusy) return;
+    const nextNote = noteDraft.trim().length > 0 ? noteDraft : undefined;
+    if (nextNote === manifest.note) {
+      setEditingNote(false);
+      return;
+    }
+    setActionBusy(true);
+    setWorkspaceError(null);
+    try {
+      const ok = await saveManifest({
+        ...manifest,
+        note: nextNote,
+      });
+      if (ok) {
+        setEditingNote(false);
+        setStatusMessage(nextNote ? 'Encrypted text saved.' : 'Encrypted text cleared.');
+      }
+    } catch (err) {
+      setWorkspaceError(err instanceof ApiError ? err.message : 'Failed to update text.');
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function handleCopyNote() {
+    if (!manifest?.note) return;
+    try {
+      await navigator.clipboard.writeText(manifest.note);
+      setNoteCopied(true);
+      window.setTimeout(() => setNoteCopied(false), 2000);
+    } catch {
+      setStatusMessage('Select the text manually to copy.');
     }
   }
 
@@ -1070,6 +1128,24 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
             <UploadIcon className="w-4 h-4" />
             Add Files
           </button>
+          {!manifest.note && !editingNote && (
+            <button
+              type="button"
+              disabled={actionBusy}
+              onClick={() => {
+                setNoteDraft('');
+                setEditingNote(true);
+              }}
+              className="btn-transition inline-flex items-center gap-1.5 px-3.5 min-h-[44px] radius-token border text-sm font-medium whitespace-nowrap hover:bg-[var(--bg-subtle)] disabled:opacity-60"
+              style={{
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <FileTextIcon className="w-4 h-4" />
+              Add Text
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShareOpen(true)}
@@ -1096,6 +1172,118 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
           </button>
         </div>
       </section>
+
+      {/* Decrypted Pasted Text (shown directly on decrypt without file preview) */}
+      {(manifest.note || editingNote) && (
+        <section
+          aria-label="Encrypted text"
+          className="radius-token border p-4 sm:p-5 space-y-3 handoff-in"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--border-hairline)',
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold flex items-center gap-2">
+              <FileTextIcon className="w-4 h-4" />
+              <span>Encrypted text</span>
+            </h2>
+            {!editingNote && manifest.note && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyNote()}
+                  className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[44px] radius-token border text-xs font-medium hover:bg-[var(--bg-subtle)]"
+                  style={{
+                    borderColor: noteCopied ? 'var(--status-success)' : 'var(--border-hairline)',
+                    color: noteCopied ? 'var(--status-success)' : 'var(--text-primary)',
+                  }}
+                >
+                  {noteCopied ? <CheckIcon className="w-3.5 h-3.5 check-pop" /> : <CopyIcon className="w-3.5 h-3.5" />}
+                  <span>{noteCopied ? 'Copied' : 'Copy'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => {
+                    setNoteDraft(manifest.note ?? '');
+                    setEditingNote(true);
+                  }}
+                  className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[44px] radius-token border text-xs font-medium hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                  style={{
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <PencilIcon className="w-3.5 h-3.5" />
+                  <span>Edit</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {editingNote ? (
+            <div className="space-y-3">
+              <textarea
+                rows={5}
+                maxLength={MAX_NOTE_CHARS}
+                value={noteDraft}
+                disabled={actionBusy}
+                onChange={(e) => setNoteDraft(e.target.value)}
+                placeholder="Paste or type text to store encrypted inside this vault..."
+                className="w-full px-3.5 py-3 radius-token border text-sm font-mono-tabular resize-y"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--accent-primary)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-mono-tabular" style={{ color: 'var(--text-muted)' }}>
+                  {noteDraft.length.toLocaleString()} / {MAX_NOTE_CHARS.toLocaleString()}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => setEditingNote(false)}
+                    className="btn-transition px-3 min-h-[44px] radius-token border text-xs font-medium"
+                    style={{
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => void handleSaveNote()}
+                    className="btn-transition px-4 min-h-[44px] radius-token text-xs font-medium"
+                    style={{
+                      backgroundColor: 'var(--accent-primary)',
+                      color: 'var(--accent-fg)',
+                    }}
+                  >
+                    {actionBusy ? 'Saving...' : 'Save Text'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <pre
+              className="font-mono-tabular text-sm leading-relaxed whitespace-pre-wrap break-words overflow-x-auto max-h-[55vh] overflow-y-auto p-3.5 radius-token border"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              {manifest.note}
+            </pre>
+          )}
+        </section>
+      )}
 
       {/* Conflict Banner */}
       {conflictDetected && (
@@ -1132,7 +1320,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
         </div>
       )}
 
-      {/* Filter & Sort Bar */}
+      {/* Filter, Sort & View Toggle Bar */}
       <section
         className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-6 border-t"
         style={{ borderColor: 'var(--border-hairline)' }}
@@ -1154,7 +1342,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <div aria-live="polite" className="text-xs" style={{ color: 'var(--text-muted)' }}>
             {statusMessage}
           </div>
@@ -1176,6 +1364,43 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
             <option value="size">Sort: Size</option>
             <option value="date">Sort: Date</option>
           </select>
+
+          <div
+            role="group"
+            aria-label="Layout view"
+            className="inline-flex items-center radius-token border overflow-hidden"
+            style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-surface)' }}
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode('folder')}
+              aria-pressed={viewMode === 'folder'}
+              aria-label="Folder grid view"
+              className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[44px] text-xs font-medium cursor-pointer"
+              style={{
+                backgroundColor: viewMode === 'folder' ? 'var(--bg-subtle)' : 'transparent',
+                color: viewMode === 'folder' ? 'var(--text-primary)' : 'var(--text-secondary)',
+              }}
+            >
+              <LayoutGridIcon className="w-3.5 h-3.5" />
+              <span>Folder</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              aria-pressed={viewMode === 'list'}
+              aria-label="List view"
+              className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[44px] text-xs font-medium border-l cursor-pointer"
+              style={{
+                borderColor: 'var(--border-hairline)',
+                backgroundColor: viewMode === 'list' ? 'var(--bg-subtle)' : 'transparent',
+                color: viewMode === 'list' ? 'var(--text-primary)' : 'var(--text-secondary)',
+              }}
+            >
+              <ListIcon className="w-3.5 h-3.5" />
+              <span>List</span>
+            </button>
+          </div>
         </div>
       </section>
 
@@ -1212,6 +1437,169 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
                 </button>
               </div>
             )}
+          </div>
+        ) : viewMode === 'folder' ? (
+          /* Folder grid view layout */
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {filteredFiles.map((entry) => (
+              <article
+                key={entry.id}
+                className="radius-token border p-4 flex flex-col justify-between gap-4 transition-colors duration-150 hover:border-[var(--text-muted)]"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-hairline)',
+                }}
+              >
+                <div className="space-y-3 min-w-0">
+                  <div className="flex items-start justify-between gap-3">
+                    <span
+                      className="w-10 h-10 radius-token border flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: 'var(--bg-subtle)',
+                        borderColor: 'var(--border-hairline)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <FileTypeIcon
+                        mimeType={entry.mimeType}
+                        filename={entry.name}
+                        className="w-5 h-5"
+                      />
+                    </span>
+                    <span
+                      className="text-[11px] font-mono-tabular px-2 py-0.5 radius-token border shrink-0"
+                      style={{
+                        backgroundColor: 'var(--bg-subtle)',
+                        borderColor: 'var(--border-hairline)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      {getShortMimeLabel(entry.mimeType, entry.name)}
+                    </span>
+                  </div>
+
+                  {renamingId === entry.id ? (
+                    <div className="space-y-2">
+                      <input
+                        type="text"
+                        value={renameDraft}
+                        maxLength={255}
+                        onChange={(e) => setRenameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void handleRenameConfirm(entry.id);
+                          if (e.key === 'Escape') setRenamingId(null);
+                        }}
+                        autoFocus
+                        className="w-full px-2.5 min-h-[44px] radius-token border text-sm"
+                        style={{
+                          backgroundColor: 'var(--bg-canvas)',
+                          borderColor: 'var(--accent-primary)',
+                          color: 'var(--text-primary)',
+                        }}
+                      />
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleRenameConfirm(entry.id)}
+                          className="btn-transition px-3 min-h-[44px] radius-token text-xs font-medium"
+                          style={{ backgroundColor: 'var(--accent-primary)', color: 'var(--accent-fg)' }}
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRenamingId(null)}
+                          className="btn-transition px-3 min-h-[44px] radius-token border text-xs"
+                          style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-1 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => void handlePreview(entry)}
+                        className="w-full text-sm font-semibold text-left truncate block hover:underline min-h-[44px]"
+                        title={entry.name}
+                      >
+                        {entry.name}
+                      </button>
+                      <p className="text-xs font-mono-tabular" style={{ color: 'var(--text-muted)' }}>
+                        {formatBytes(entry.size)}
+                        <span className="mx-1.5" aria-hidden="true">
+                          ·
+                        </span>
+                        <span className="tabular-nums">{formatDate(entry.uploadedAt)}</span>
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  className="flex flex-wrap items-center justify-between gap-1 pt-2 border-t -mx-1"
+                  style={{ borderColor: 'var(--border-hairline)' }}
+                >
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void handlePreview(entry)}
+                      aria-label={`Preview ${entry.name}`}
+                      className="btn-transition px-2.5 min-h-[44px] radius-token text-xs font-medium hover:bg-[var(--bg-subtle)]"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      Open
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDownload(entry)}
+                      aria-label={`Download ${entry.name}`}
+                      className="btn-transition inline-flex items-center justify-center min-w-[44px] min-h-[44px] radius-token hover:bg-[var(--bg-subtle)]"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      <DownloadIcon className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRenamingId(entry.id);
+                        setRenameDraft(entry.name);
+                      }}
+                      disabled={actionBusy}
+                      className="btn-transition px-2 min-h-[44px] radius-token text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      Rename
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        replaceTargetIdRef.current = entry.id;
+                        replaceInputRef.current?.click();
+                      }}
+                      disabled={actionBusy}
+                      className="btn-transition px-2 min-h-[44px] radius-token text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      Replace
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteFileTarget(entry)}
+                      disabled={actionBusy}
+                      aria-label={`Delete ${entry.name}`}
+                      className="btn-transition inline-flex items-center justify-center min-w-[44px] min-h-[44px] radius-token hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                      style={{ color: 'var(--status-danger)' }}
+                    >
+                      <TrashIcon className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </article>
+            ))}
           </div>
         ) : (
           <>
