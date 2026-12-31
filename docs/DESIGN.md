@@ -12,25 +12,25 @@ All colors are authored in `oklch()` for perceptual uniformity and WCAG AA contr
 
 ```css
 :root[data-theme="dark"] {
-  --bg-canvas: oklch(0.145 0.01 260);       /* Deep obsidian slate (never #000) */
-  --bg-surface: oklch(0.185 0.012 260);     /* Elevated charcoal surface */
-  --bg-subtle: oklch(0.225 0.014 260);      /* Hover / track / footer strip fill */
-  --border-hairline: oklch(0.29 0.014 260); /* 1px structural divider */
+  --bg-canvas: oklch(0.175 0.012 260);      /* Rich royal charcoal canvas */
+  --bg-surface: oklch(0.22 0.014 260);      /* Elevated slate card surface */
+  --bg-subtle: oklch(0.26 0.015 260);       /* Hover / track / footer strip fill */
+  --border-hairline: oklch(0.33 0.016 260); /* Crisp 1px structural divider */
 
-  --text-primary: oklch(0.955 0.004 255);   /* High-contrast primary copy */
-  --text-secondary: oklch(0.74 0.01 258);   /* Metadata & helper copy */
-  --text-muted: oklch(0.62 0.01 258);       /* Disabled / tertiary labels */
+  --text-primary: oklch(0.935 0.006 255);   /* High-contrast primary copy */
+  --text-secondary: oklch(0.75 0.01 258);   /* Metadata & helper copy */
+  --text-muted: oklch(0.64 0.01 258);       /* Disabled / tertiary labels */
 
-  /* Primary Action Accent (Alabaster Slate in Dark Mode) */
-  --accent-primary: oklch(0.94 0.006 255);
-  --accent-hover: oklch(0.88 0.008 255);
-  --accent-active: oklch(0.82 0.01 255);
-  --accent-fg: oklch(0.15 0.012 260);
+  /* Primary Action Accent (Cool Slate-Silver in Dark Mode) */
+  --accent-primary: oklch(0.86 0.012 255);
+  --accent-hover: oklch(0.91 0.01 255);
+  --accent-active: oklch(0.80 0.014 255);
+  --accent-fg: oklch(0.16 0.014 260);
 
   /* Semantic Status Colors */
-  --status-success: oklch(0.68 0.14 158);
-  --status-warning: oklch(0.76 0.14 78);
-  --status-danger: oklch(0.63 0.19 25);
+  --status-success: oklch(0.70 0.13 158);
+  --status-warning: oklch(0.78 0.13 78);
+  --status-danger: oklch(0.66 0.18 25);
 }
 
 :root[data-theme="light"] {
