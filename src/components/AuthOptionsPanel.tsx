@@ -33,33 +33,49 @@ export interface AuthOptionsState {
   configError: boolean;
 }
 
+let cachedProviderConfig: Omit<AuthOptionsState, 'webAuthnSupported'> | null = null;
+
 export function useAuthProviderConfig(): AuthOptionsState {
-  const [googleEnabled, setGoogleEnabled] = useState<boolean | null>(null);
-  const [githubEnabled, setGithubEnabled] = useState(false);
-  const [emailAuthEnabled, setEmailAuthEnabled] = useState(false);
-  const [passkeysEnabled, setPasskeysEnabled] = useState(false);
+  const [state, setState] = useState<Omit<AuthOptionsState, 'webAuthnSupported'>>(
+    () =>
+      cachedProviderConfig ?? {
+        googleEnabled: null,
+        githubEnabled: false,
+        emailAuthEnabled: false,
+        passkeysEnabled: false,
+        configError: false,
+      }
+  );
   const [webAuthnSupported, setWebAuthnSupported] = useState(false);
-  const [configError, setConfigError] = useState(false);
 
   useEffect(() => {
     setWebAuthnSupported(isWebAuthnSupported());
+    if (cachedProviderConfig && !cachedProviderConfig.configError) {
+      return;
+    }
     let active = true;
     getAppConfig()
       .then((cfg) => {
         if (!active) return;
-        setConfigError(false);
-        setGoogleEnabled(cfg.googleOAuthEnabled);
-        setGithubEnabled(Boolean(cfg.githubOAuthEnabled));
-        setEmailAuthEnabled(Boolean(cfg.emailAuthEnabled));
-        setPasskeysEnabled(Boolean(cfg.passkeysEnabled));
+        const next = {
+          googleEnabled: cfg.googleOAuthEnabled,
+          githubEnabled: Boolean(cfg.githubOAuthEnabled),
+          emailAuthEnabled: Boolean(cfg.emailAuthEnabled),
+          passkeysEnabled: Boolean(cfg.passkeysEnabled),
+          configError: false,
+        };
+        cachedProviderConfig = next;
+        setState(next);
       })
       .catch(() => {
         if (!active) return;
-        setConfigError(true);
-        setGoogleEnabled(false);
-        setGithubEnabled(false);
-        setEmailAuthEnabled(false);
-        setPasskeysEnabled(false);
+        setState({
+          googleEnabled: false,
+          githubEnabled: false,
+          emailAuthEnabled: false,
+          passkeysEnabled: false,
+          configError: true,
+        });
       });
     return () => {
       active = false;
@@ -67,12 +83,8 @@ export function useAuthProviderConfig(): AuthOptionsState {
   }, []);
 
   return {
-    googleEnabled,
-    githubEnabled,
-    emailAuthEnabled,
-    passkeysEnabled,
+    ...state,
     webAuthnSupported,
-    configError,
   };
 }
 
