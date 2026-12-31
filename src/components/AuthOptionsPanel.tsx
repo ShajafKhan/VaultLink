@@ -30,6 +30,7 @@ export interface AuthOptionsState {
   emailAuthEnabled: boolean;
   passkeysEnabled: boolean;
   webAuthnSupported: boolean;
+  configError: boolean;
 }
 
 export function useAuthProviderConfig(): AuthOptionsState {
@@ -38,6 +39,7 @@ export function useAuthProviderConfig(): AuthOptionsState {
   const [emailAuthEnabled, setEmailAuthEnabled] = useState(false);
   const [passkeysEnabled, setPasskeysEnabled] = useState(false);
   const [webAuthnSupported, setWebAuthnSupported] = useState(false);
+  const [configError, setConfigError] = useState(false);
 
   useEffect(() => {
     setWebAuthnSupported(isWebAuthnSupported());
@@ -45,6 +47,7 @@ export function useAuthProviderConfig(): AuthOptionsState {
     getAppConfig()
       .then((cfg) => {
         if (!active) return;
+        setConfigError(false);
         setGoogleEnabled(cfg.googleOAuthEnabled);
         setGithubEnabled(Boolean(cfg.githubOAuthEnabled));
         setEmailAuthEnabled(Boolean(cfg.emailAuthEnabled));
@@ -52,6 +55,7 @@ export function useAuthProviderConfig(): AuthOptionsState {
       })
       .catch(() => {
         if (!active) return;
+        setConfigError(true);
         setGoogleEnabled(false);
         setGithubEnabled(false);
         setEmailAuthEnabled(false);
@@ -68,6 +72,7 @@ export function useAuthProviderConfig(): AuthOptionsState {
     emailAuthEnabled,
     passkeysEnabled,
     webAuthnSupported,
+    configError,
   };
 }
 
@@ -169,7 +174,9 @@ export function AuthOptionsPanel({
     return (
       <div className="space-y-5">
         <p className="text-sm max-w-[60ch]" style={{ color: 'var(--text-secondary)' }}>
-          No account log-in providers are configured in this environment. You can create and open encrypted vaults directly without logging in.
+          {providers.configError
+            ? 'Unable to reach the VaultLink API to load log-in options. If you are on a preview URL, open the production app or create a vault directly.'
+            : 'No account log-in providers are configured in this environment. You can create and open encrypted vaults directly without logging in.'}
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <a
