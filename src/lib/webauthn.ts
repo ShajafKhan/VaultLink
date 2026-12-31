@@ -113,7 +113,7 @@ export async function getPasskeyAssertion(
 
   const cred = (await navigator.credentials.get({ publicKey })) as PublicKeyCredential | null;
   if (!cred) {
-    throw new Error('Passkey sign-in was canceled.');
+    throw new Error('Passkey log in was canceled.');
   }
 
   const withJson = cred as unknown as { toJSON?: () => Record<string, unknown> };

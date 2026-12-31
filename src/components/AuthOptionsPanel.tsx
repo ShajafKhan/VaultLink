@@ -16,12 +16,12 @@ import { Input } from './ui/input';
 import { Skeleton } from './ui/skeleton';
 
 export const AUTH_ERROR_MESSAGES: Record<string, string> = {
-  access_denied: 'Sign-in was canceled before completion.',
-  invalid_state: 'Sign-in verification expired or did not match. Please try again.',
+  access_denied: 'Log in was canceled before completion.',
+  invalid_state: 'Log-in verification expired or did not match. Please try again.',
   exchange_failed:
-    'Could not complete sign-in. Make sure your provider email is verified and try again.',
-  email_link_invalid: 'That sign-in link has expired or was already used. Request a new link.',
-  rate_limited: 'Too many sign-in attempts. Please wait a few minutes and try again.',
+    'Could not complete log in. Make sure your provider email is verified and try again.',
+  email_link_invalid: 'That log-in link has expired or was already used. Request a new link.',
+  rate_limited: 'Too many log-in attempts. Please wait a few minutes and try again.',
 };
 
 export interface AuthOptionsState {
@@ -124,7 +124,7 @@ export function AuthOptionsPanel({
       setEmailSent(true);
       setEmailInput('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not send sign-in link.');
+      setError(err instanceof Error ? err.message : 'Could not send log-in link.');
     } finally {
       setSendingEmail(false);
     }
@@ -143,9 +143,9 @@ export function AuthOptionsPanel({
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'NotAllowedError') {
-        setError('Passkey sign-in was canceled.');
+        setError('Passkey log in was canceled.');
       } else {
-        setError(err instanceof Error ? err.message : 'Could not sign in with passkey.');
+        setError(err instanceof Error ? err.message : 'Could not log in with passkey.');
       }
     } finally {
       setPasskeyBusy(false);
@@ -156,7 +156,7 @@ export function AuthOptionsPanel({
     return (
       <div className="space-y-3" aria-busy="true">
         <p role="status" className="sr-only">
-          Loading sign-in options...
+          Loading log-in options...
         </p>
         <Skeleton className="h-11 w-full" />
         <Skeleton className="h-11 w-full" />
@@ -169,7 +169,7 @@ export function AuthOptionsPanel({
     return (
       <div className="space-y-5">
         <p className="text-sm max-w-[60ch]" style={{ color: 'var(--text-secondary)' }}>
-          No account sign-in providers are configured in this environment. You can create and open encrypted vaults directly without signing in.
+          No account log-in providers are configured in this environment. You can create and open encrypted vaults directly without logging in.
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <a
@@ -290,7 +290,7 @@ export function AuthOptionsPanel({
 
       {emailSent ? (
         <p className="text-sm text-center py-1" role="status" style={{ color: 'var(--status-success)' }}>
-          Check your inbox for a one-time sign-in link (valid for 15 minutes).
+          Check your inbox for a one-time log-in link (valid for 15 minutes).
         </p>
       ) : (
         <Button type="submit" size="lg" className="w-full" disabled={sendingEmail}>
@@ -298,12 +298,12 @@ export function AuthOptionsPanel({
             ? 'Sending link...'
             : mode === 'signup'
               ? 'Create an account'
-              : 'Send sign-in link'}
+              : 'Send log-in link'}
         </Button>
       )}
 
       <p className="text-xs text-center" style={{ color: 'var(--text-muted)' }}>
-        Passwordless sign-in sends a one-time link to your email so your account stays separate from vault passphrases.
+        Passwordless log-in sends a one-time link to your email so your account stays separate from vault passphrases.
       </p>
     </form>
   ) : null;

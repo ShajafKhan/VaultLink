@@ -425,7 +425,7 @@ async function handleRequest(
     const clearOAuthCookie = buildClearCookie(request, env, OAUTH_COOKIE_NAME);
     const failRedirect = (reason: string) => {
       headers.append('Set-Cookie', clearOAuthCookie);
-      headers.set('Location', `${appBase}/dashboard?auth_error=${encodeURIComponent(reason)}`);
+      headers.set('Location', `${appBase}/login?auth_error=${encodeURIComponent(reason)}`);
       return new Response(null, { status: 302, headers });
     };
 
@@ -553,7 +553,7 @@ async function handleRequest(
     const clearCookie = buildClearCookie(request, env, GITHUB_OAUTH_COOKIE_NAME);
     const failRedirect = (reason: string) => {
       headers.append('Set-Cookie', clearCookie);
-      headers.set('Location', `${appBase}/dashboard?auth_error=${encodeURIComponent(reason)}`);
+      headers.set('Location', `${appBase}/login?auth_error=${encodeURIComponent(reason)}`);
       return new Response(null, { status: 302, headers });
     };
 
@@ -697,7 +697,7 @@ async function handleRequest(
   if (method === 'GET' && pathname === '/api/auth/email/verify') {
     const appBase = getAppBaseUrl(request, env);
     const failRedirect = (reason: string) => {
-      headers.set('Location', `${appBase}/dashboard?auth_error=${encodeURIComponent(reason)}`);
+      headers.set('Location', `${appBase}/login?auth_error=${encodeURIComponent(reason)}`);
       return new Response(null, { status: 302, headers });
     };
 

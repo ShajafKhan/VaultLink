@@ -189,7 +189,7 @@ export function getRouteMeta(route: AppRoute): RouteMeta {
       return {
         title: 'Log In | VaultLink',
         description:
-          'Sign in to VaultLink with Google, GitHub, a passkey, or a one-time email link to manage your optional dashboard.',
+          'Log in to VaultLink with Google, GitHub, a passkey, or a one-time email link to manage your optional dashboard.',
         robots: 'noindex, follow',
         canonicalPath: '/login',
         ogPath: '/login',

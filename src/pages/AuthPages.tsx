@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { requestEmailMagicLink } from '../api/client';
 import {
   emailMagicLinkRequestSchema,
@@ -6,11 +6,27 @@ import {
   type AuthUser,
 } from '../shared/schemas';
 import { getRouteMeta } from '../shared/seo';
-import { AuthOptionsPanel, useAuthProviderConfig } from '../components/AuthOptionsPanel';
+import {
+  AUTH_ERROR_MESSAGES,
+  AuthOptionsPanel,
+  useAuthProviderConfig,
+} from '../components/AuthOptionsPanel';
 import { Breadcrumb, shouldInterceptLink } from '../components/Breadcrumb';
 import { AlertTriangleIcon, FolderLockIcon, LogInIcon, ShieldCheckIcon, UserPlusIcon } from '../components/Icons';
 import { Button, buttonVariants } from '../components/ui/button';
 import { Input } from '../components/ui/input';
+
+function readAuthErrorFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  const params = new URLSearchParams(window.location.search);
+  const code = params.get('auth_error');
+  if (!code) return null;
+  params.delete('auth_error');
+  const nextSearch = params.toString();
+  const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+  window.history.replaceState(null, '', nextUrl);
+  return AUTH_ERROR_MESSAGES[code] ?? 'Log in could not be completed. Please try again.';
+}
 
 interface AuthPageProps {
   user?: AuthUser | null;
@@ -57,7 +73,7 @@ function AuthModeSwitcher({
         }
       >
         <LogInIcon className="w-4 h-4 shrink-0" />
-        <span>Login</span>
+        <span>Log in</span>
       </a>
       <a
         href="/signup"
@@ -82,7 +98,7 @@ function AuthModeSwitcher({
         }
       >
         <UserPlusIcon className="w-4 h-4 shrink-0" />
-        <span>Sign Up</span>
+        <span>Sign up</span>
       </a>
     </nav>
   );
@@ -91,6 +107,12 @@ function AuthModeSwitcher({
 export function LoginPage({ user = null, onAuthChange, onNavigate }: AuthPageProps) {
   const { breadcrumbs } = getRouteMeta({ page: 'login' });
   const providers = useAuthProviderConfig();
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const err = readAuthErrorFromUrl();
+    if (err) setAuthNotice(err);
+  }, []);
 
   function handleSignedIn(nextUser: AuthUser, linkedProviders?: AuthProvider[]) {
     onAuthChange?.(nextUser, linkedProviders);
@@ -123,7 +145,7 @@ export function LoginPage({ user = null, onAuthChange, onNavigate }: AuthPagePro
           {user ? (
             <div className="space-y-4 text-center">
               <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-                Signed in as{' '}
+                Logged in as{' '}
                 <span className="font-mono" style={{ color: 'var(--text-primary)' }}>
                   {user.email}
                 </span>
@@ -145,6 +167,8 @@ export function LoginPage({ user = null, onAuthChange, onNavigate }: AuthPagePro
             <AuthOptionsPanel
               mode="login"
               providers={providers}
+              notice={authNotice}
+              onNoticeChange={setAuthNotice}
               onSignedIn={handleSignedIn}
               onNavigate={onNavigate}
               showSecondaryLinks={false}
@@ -302,7 +326,7 @@ export function SignupPage({ user = null, onAuthChange, onNavigate }: AuthPagePr
               className="font-medium underline underline-offset-4 hover:opacity-80"
               style={{ color: 'var(--text-primary)' }}
             >
-              Login
+              Log in
             </a>
           </div>
         )}
@@ -370,7 +394,7 @@ export function ForgotPasswordPage({ onNavigate }: Pick<AuthPageProps, 'onNaviga
       setSent(true);
       setEmail('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not send sign-in link.');
+      setError(err instanceof Error ? err.message : 'Could not send log-in link.');
     } finally {
       setBusy(false);
     }
@@ -384,28 +408,28 @@ export function ForgotPasswordPage({ onNavigate }: Pick<AuthPageProps, 'onNaviga
           Forgot account access or vault passphrase?
         </h1>
         <p className="text-sm max-w-[60ch]" style={{ color: 'var(--text-secondary)' }}>
-          VaultLink keeps account sign-in separate from zero-knowledge vault encryption. Choose the case that applies to you below.
+          VaultLink keeps account log-in separate from zero-knowledge vault encryption. Choose the case that applies to you below.
         </p>
       </div>
 
-      {/* Section 1: Account sign-in (passwordless) */}
+      {/* Section 1: Account log-in (passwordless) */}
       <section
         className="space-y-4 pt-6 border-t"
         style={{ borderColor: 'var(--border-hairline)' }}
       >
         <h2 className="text-base font-semibold">1. Recovering your VaultLink account</h2>
         <p className="text-sm max-w-[60ch]" style={{ color: 'var(--text-secondary)' }}>
-          VaultLink accounts do not use a stored account password, so there is no password to reset. Sign back in using the same verified email via Google, GitHub, a registered Passkey, or a one-time email sign-in link.
+          VaultLink accounts do not use a stored account password, so there is no password to reset. Log back in using the same verified email via Google, GitHub, a registered Passkey, or a one-time email log-in link.
         </p>
 
         {providers.emailAuthEnabled && (
           <form onSubmit={(e) => void handleSendLink(e)} noValidate className="space-y-3 max-w-md pt-1">
             <label htmlFor="recover-email" className="block text-sm font-medium">
-              Email me a one-time sign-in link
+              Email me a one-time log-in link
             </label>
             {sent ? (
               <p className="text-sm" role="status" style={{ color: 'var(--status-success)' }}>
-                Check your inbox for a one-time sign-in link (valid for 15 minutes).
+                Check your inbox for a one-time log-in link (valid for 15 minutes).
               </p>
             ) : (
               <div className="flex flex-wrap items-stretch gap-2">

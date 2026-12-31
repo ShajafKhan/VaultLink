@@ -273,7 +273,7 @@ export function DashboardPage({
       if (err instanceof ApiError && err.status === 401) {
         onAuthChange?.(null, []);
         setLinkModalOpen(false);
-        setError('Your session expired. Sign in again to link a vault.');
+        setError('Your session expired. Log in again to link a vault.');
       } else {
         setLinkError(err instanceof Error ? err.message : 'Unable to link this vault.');
       }
@@ -719,7 +719,7 @@ export function DashboardPage({
                   <span>Passkeys</span>
                 </h2>
                 <p className="text-xs max-w-[60ch]" style={{ color: 'var(--text-secondary)' }}>
-                  Add a passkey to sign in with biometrics or your device PIN without waiting for OAuth redirects. Passkeys never store your vault encryption passphrases.
+                  Add a passkey to log in with biometrics or your device PIN without waiting for OAuth redirects. Passkeys never store your vault encryption passphrases.
                 </p>
               </div>
 
