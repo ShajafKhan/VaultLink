@@ -57,7 +57,7 @@ async function parseErrorResponse(res: Response): Promise<ApiError> {
   });
 }
 
-const PRODUCTION_API_BASE_URL = 'https://vaultlink-api.ucbuyer33.workers.dev';
+const PRODUCTION_API_BASE_URL = 'https://vaultlink-api.vaultlink.workers.dev';
 
 function getApiBaseUrl(): string {
   const fromEnv = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');

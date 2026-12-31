@@ -57,7 +57,7 @@ Maintainer: Shajaf Khan (https://github.com/ShajafKhan)
 ## Infrastructure Architecture
 
 - **Frontend:** TypeScript (`strict: true`), React 19, Vite 6, Tailwind CSS v4 with semantic `oklch()` tokens, deployed as static prerendered HTML + SPA assets on Cloudflare Pages (`https://vaultlink-app.pages.dev`).
-- **API:** Cloudflare Workers (`https://vaultlink-api.ucbuyer33.workers.dev`) with Zod request validation, RFC 7807 Problem Details errors, restrictive CORS, rate limiting, and `GET /health` liveness check.
+- **API:** Cloudflare Workers (`https://vaultlink-api.vaultlink.workers.dev`) with Zod request validation, RFC 7807 Problem Details errors, restrictive CORS, rate limiting, and `GET /health` liveness check.
 - **Database & Object Storage:** Cloudflare D1 (SQLite with parameterized queries and versioned migrations) and Cloudflare R2 (short-lived single-use opaque upload/download tokens).
 - **Security Headers:** HSTS (`max-age=31536000; includeSubDomains`), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, restrictive `Permissions-Policy`, and Content Security Policy (CSP).
 - **Memory & Preview Hygiene:** Inline previews for images, PDFs, text/markdown, audio, and video enforce allowlisted MIME types. Object URLs are revoked via `URL.revokeObjectURL()` when previews close, downloads complete, a vault is locked, or the component unmounts.

@@ -37,5 +37,5 @@ jobs:
 
       - name: Build frontend and prerender routes
         env:
-          VITE_API_BASE_URL: https://vaultlink-api.ucbuyer33.workers.dev
+          VITE_API_BASE_URL: https://vaultlink-api.vaultlink.workers.dev
         run: npm run build
