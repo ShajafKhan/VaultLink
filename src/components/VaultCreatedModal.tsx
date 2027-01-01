@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { formatDate } from '../crypto/engine';
 import { FeedbackModal } from './FeedbackModal';
-import { CheckIcon, CopyIcon, ExternalLinkIcon, LinkIcon } from './Icons';
+import { CheckIcon, ClockIcon, CopyIcon, DownloadIcon, ExternalLinkIcon, LinkIcon } from './Icons';
 import { Modal } from './Modal';
 import { QrCode } from './QrCode';
 import { Button } from './ui/button';
@@ -30,6 +30,33 @@ function formatExpiry(iso: string): string {
   return formatDate(iso);
 }
 
+function toIcsUtc(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}` +
+    `T${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}Z`
+  );
+}
+
+function escapeIcsText(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+}
+
+function triggerDownload(content: string, mimeType: string, filename: string) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  try {
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
 export function VaultCreatedModal({
   open,
   onClose,
@@ -41,6 +68,7 @@ export function VaultCreatedModal({
   const [copied, setCopied] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const shareUrl = `${window.location.origin}/v/${vaultId}`;
+  const safeFileId = vaultId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || 'vault';
 
   async function handleCopy() {
     try {
@@ -51,6 +79,61 @@ export function VaultCreatedModal({
       const input = document.getElementById('vault-share-url-input') as HTMLInputElement | null;
       input?.select();
     }
+  }
+
+  function handleSaveReceipt() {
+    const expiryMs = Date.parse(expiresAt);
+    const expiryLine = Number.isNaN(expiryMs)
+      ? expiresAt
+      : `${new Date(expiryMs).toISOString()} (${formatExpiry(expiresAt)})`;
+    // Never include any passphrase in downloaded receipts.
+    const text = [
+      'VaultLink Receipt',
+      `Vault URL: ${shareUrl}`,
+      `Expires: ${expiryLine}`,
+      '',
+      'Note: Your passphrase is intentionally omitted from this receipt.',
+    ].join('\n');
+    triggerDownload(text, 'text/plain;charset=utf-8', `vaultlink-receipt-${safeFileId}.txt`);
+  }
+
+  function handleDownloadReminder() {
+    const expiryMs = Date.parse(expiresAt);
+    if (Number.isNaN(expiryMs)) return;
+    const nowMs = Date.now();
+    const hoursLeft = (expiryMs - nowMs) / (1000 * 60 * 60);
+    // 12 hours before expiry for 24h TTL vaults; otherwise 3 days before expiry.
+    const leadMs = hoursLeft <= 36 ? 12 * 60 * 60 * 1000 : 3 * 24 * 60 * 60 * 1000;
+    const startMs = Math.max(nowMs + 5 * 60 * 1000, expiryMs - leadMs);
+    const startDate = new Date(startMs);
+    const endDate = new Date(startMs + 30 * 60 * 1000);
+    const stampDate = new Date(nowMs);
+    const summary = escapeIcsText('VaultLink expiry reminder');
+    const description = escapeIcsText(
+      `Your encrypted vault expires on ${formatExpiry(expiresAt)}.\nLink: ${shareUrl}\nPassphrase is intentionally not included.`
+    );
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//VaultLink//Expiry Reminder//EN',
+      'CALSCALE:GREGORIAN',
+      'BEGIN:VEVENT',
+      `UID:vaultlink-expiry-${safeFileId}@vaultlink`,
+      `DTSTAMP:${toIcsUtc(stampDate)}`,
+      `DTSTART:${toIcsUtc(startDate)}`,
+      `DTEND:${toIcsUtc(endDate)}`,
+      `SUMMARY:${summary}`,
+      `DESCRIPTION:${description}`,
+      'BEGIN:VALARM',
+      'ACTION:DISPLAY',
+      `DESCRIPTION:${summary}`,
+      'TRIGGER:PT0M',
+      'END:VALARM',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      '',
+    ].join('\r\n');
+    triggerDownload(ics, 'text/calendar;charset=utf-8', `vaultlink-reminder-${safeFileId}.ics`);
   }
 
   return (
@@ -119,6 +202,17 @@ export function VaultCreatedModal({
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="tabular-nums">Expires {formatExpiry(expiresAt)}</span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Button variant="outline" size="sm" onClick={handleSaveReceipt}>
+                  <DownloadIcon className="w-3.5 h-3.5" />
+                  Save Receipt (.txt)
+                </Button>
+                <Button variant="outline" size="sm" onClick={handleDownloadReminder}>
+                  <ClockIcon className="w-3.5 h-3.5" />
+                  Expiry Reminder (.ics)
+                </Button>
               </div>
             </div>
           </div>

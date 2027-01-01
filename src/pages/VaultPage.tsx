@@ -112,6 +112,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
 
   const [passphrase, setPassphrase] = useState('');
   const [showPassphrase, setShowPassphrase] = useState(false);
+  const [capsLockOn, setCapsLockOn] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
   const [gateError, setGateError] = useState<string | null>(null);
 
@@ -1094,6 +1095,9 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
                   setPassphrase(e.target.value);
                   if (gateError) setGateError(null);
                 }}
+                onKeyDown={(e) => setCapsLockOn(e.getModifierState('CapsLock'))}
+                onKeyUp={(e) => setCapsLockOn(e.getModifierState('CapsLock'))}
+                onBlur={() => setCapsLockOn(false)}
                 placeholder="Enter vault passphrase"
                 className="font-mono-tabular flex-1 min-w-0"
               />
@@ -1106,6 +1110,33 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
                 {showPassphrase ? <EyeOffIcon className="w-4 h-4" /> : <EyeIcon className="w-4 h-4" />}
               </Button>
             </div>
+            {capsLockOn && (
+              <p className="text-xs pt-1" role="status" aria-live="polite" style={{ color: 'var(--status-warning)' }}>
+                Caps Lock is on.
+              </p>
+            )}
+            {passphrase.length > 0 && passphrase !== passphrase.trim() && (
+              <div
+                className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs"
+                role="status"
+                aria-live="polite"
+                style={{ color: 'var(--status-warning)' }}
+              >
+                <span>Leading or trailing spaces detected.</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPassphrase(passphrase.trim());
+                    if (gateError) setGateError(null);
+                    gatePassphraseRef.current?.focus();
+                  }}
+                  className="underline font-medium min-h-[44px] px-2 inline-flex items-center hover:opacity-80 cursor-pointer"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  Trim spaces
+                </button>
+              </div>
+            )}
             {gateError && (
               <p className="text-sm pt-1" role="alert" style={{ color: 'var(--status-danger)' }}>
                 {gateError}
@@ -1136,7 +1167,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
           className="pt-6 border-t flex items-center justify-between gap-4 text-xs"
           style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }}
         >
-          <span>Decryption runs strictly in your browser.</span>
+          <span>Decryption runs locally in your browser; your passphrase never leaves this device.</span>
           <button
             type="button"
             onClick={() => setReportOpen(true)}

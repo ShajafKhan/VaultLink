@@ -118,9 +118,20 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
     setTurnstileToken(token);
   }, []);
 
+  const estimatedManifestOverhead = useMemo(() => {
+    const encoder = new TextEncoder();
+    const noteBytes = pastedText ? encoder.encode(pastedText).byteLength : 0;
+    const nameBytes = encoder.encode(vaultName.trim() || DEFAULT_FOLDER_NAME).byteLength;
+    const fileMetaBytes = queuedFiles.reduce(
+      (sum, item) => sum + 140 + encoder.encode(item.file.name).byteLength,
+      0
+    );
+    // Base JSON envelope + canary + version + GCM auth tag
+    return 96 + nameBytes + noteBytes + fileMetaBytes + GCM_TAG_OVERHEAD_BYTES;
+  }, [queuedFiles, pastedText, vaultName]);
   const totalQueuedBytes = queuedFiles.reduce(
     (sum, item) => sum + item.file.size + GCM_TAG_OVERHEAD_BYTES,
-    0
+    estimatedManifestOverhead
   );
   const storagePercent = Math.min(100, (totalQueuedBytes / MAX_VAULT_BYTES) * 100);
   const remainingBytes = Math.max(0, MAX_VAULT_BYTES - totalQueuedBytes);
@@ -480,6 +491,9 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
                   ·
                 </span>
                 {formatBytes(remainingBytes)} left
+                <span className="hidden sm:inline" style={{ color: 'var(--text-muted)' }}>
+                  {' '}(incl. encryption overhead)
+                </span>
               </div>
             </div>
 
@@ -939,6 +953,10 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
               <FolderLockIcon className="w-4 h-4" />
               <span>Encrypt &amp; Create Vault</span>
             </ProgressButton>
+
+            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              On a shared device, use incognito, preview inline, and click Lock Vault when done.
+            </p>
 
             <div aria-live="polite" className="sr-only">
               {statusMessage}
