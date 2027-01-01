@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1194,7 +1195,7 @@ export async function createApp(options?: {
 
 const isMainModule =
   typeof process.argv[1] === 'string' &&
-  path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
 if (isMainModule) {
   createApp().catch((err) => {
