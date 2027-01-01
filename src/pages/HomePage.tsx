@@ -35,6 +35,14 @@ const SPECS = [
     label: 'Passphrase minimum',
     value: '8 characters (never stored, never recoverable)',
   },
+  {
+    label: 'Access model (v1)',
+    value: 'Single passphrase grants both decrypt and edit/delete rights',
+  },
+  {
+    label: 'Audit status',
+    value: 'No independent third-party audit yet; not SOC 2, ISO 27001, or HIPAA certified',
+  },
 ] as const;
 
 export function HomePage({ onNavigate }: HomePageProps) {
@@ -62,7 +70,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
             Private cloud folders locked before they leave your browser.
           </h1>
           <p className="text-base sm:text-lg max-w-[58ch]" style={{ color: 'var(--text-secondary)' }}>
-            VaultLink encrypts files, filenames, and file types locally with AES-256-GCM. Share one link and one passphrase to open them from any modern browser without an account.
+            VaultLink creates time-bounded, editable multi-file folders encrypted locally with AES-256-GCM. Files, filenames, and file types stay opaque to the server, with inline previews, browser-side ZIP export, and no account required.
           </p>
           <div className="flex flex-wrap items-center gap-3 pt-1">
             <a

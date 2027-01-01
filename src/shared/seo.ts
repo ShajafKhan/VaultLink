@@ -29,7 +29,7 @@ export const FAQ_ITEMS: readonly FaqItem[] = [
   {
     question: 'Do I need an account to create or open a vault?',
     answer:
-      'No. You can upload files, encrypt them locally, and share one vault link and passphrase without creating an account. Optional Google sign-in is available if you want a dashboard to keep track of vault links, link existing vaults, and delete them anytime.',
+      'No. You can upload files, encrypt them locally, and share one vault link and passphrase without creating an account. Optional dashboard sign-in supports Google, GitHub, email magic links, and passkeys when enabled on the deployment so you can keep track of vault links, link existing vaults, and delete them anytime.',
   },
   {
     question: 'How long do encrypted vaults stay online?',
