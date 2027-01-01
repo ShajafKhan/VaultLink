@@ -210,15 +210,6 @@ export function AppShell({
               className="btn-transition inline-flex items-center gap-2 text-base font-semibold tracking-tight whitespace-nowrap shrink-0 min-h-[44px]"
               style={{ color: 'var(--text-primary)' }}
             >
-              <span
-                className="w-7 h-7 radius-token flex items-center justify-center shrink-0"
-                style={{
-                  backgroundColor: 'var(--accent-primary)',
-                  color: 'var(--accent-fg)',
-                }}
-              >
-                <FolderLockIcon className="w-4 h-4" />
-              </span>
               <span>VaultLink</span>
             </a>
 
