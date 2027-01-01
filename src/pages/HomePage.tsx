@@ -203,7 +203,19 @@ export function HomePage({ onNavigate }: HomePageProps) {
           ))}
         </div>
         <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-          Read full data handling details in the{' '}
+          Read full technical and data handling details on{' '}
+          <a
+            href="/security"
+            onClick={(e) => {
+              if (!shouldInterceptLink(e)) return;
+              e.preventDefault();
+              onNavigate('/security');
+            }}
+            className="underline hover:text-[var(--text-primary)]"
+          >
+            Security Architecture
+          </a>
+          , the{' '}
           <a
             href="/privacy"
             onClick={(e) => {
@@ -214,8 +226,8 @@ export function HomePage({ onNavigate }: HomePageProps) {
             className="underline hover:text-[var(--text-primary)]"
           >
             Privacy Policy
-          </a>{' '}
-          and{' '}
+          </a>
+          , and{' '}
           <a
             href="/terms"
             onClick={(e) => {

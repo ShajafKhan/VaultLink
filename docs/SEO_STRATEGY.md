@@ -11,12 +11,12 @@ These steps require an authenticated Google account and cannot be automated from
 3. Add the real verification tag inside `index.html` right before `<!--ssr-head-->`, rebuild, and deploy to Cloudflare Pages.
 4. Confirm verification in Search Console, then open **Sitemaps** and submit:
    `https://vaultlink-app.pages.dev/sitemap.xml`
-5. Use **URL Inspection** on `/`, `/new`, `/privacy`, and `/terms` to request initial indexing. Verify `/v/example-test` is NOT indexed and `/nonexistent-path` returns HTTP `404`.
+5. Use **URL Inspection** on `/`, `/new`, `/security`, `/privacy`, and `/terms` to request initial indexing. Verify `/v/example-test` is NOT indexed and `/nonexistent-path` returns HTTP `404`.
 
 ## 2. Intentional `robots.txt` + `X-Robots-Tag` Behavior
 
-- Public pages (`/`, `/new`, `/privacy`, `/terms`) emit both `<meta name="robots" content="index, follow" />` and `X-Robots-Tag: index, follow`, and are included in `sitemap.xml`.
-- `/dashboard` emits `noindex, follow` and is omitted from `sitemap.xml` because optional Google OAuth sign-in is currently disabled.
+- Public pages (`/`, `/new`, `/security`, `/privacy`, `/terms`) emit both `<meta name="robots" content="index, follow" />` and `X-Robots-Tag: index, follow`, and are included in `sitemap.xml`.
+- `/dashboard`, `/login`, `/signup`, and `/forgot-password` emit `noindex, follow` and are omitted from `sitemap.xml`. Optional multi-provider authentication code (Google, GitHub, email magic links, and WebAuthn passkeys) exists in the repo (`worker/migrations/0002_multi_auth.sql`); live production enablement of each provider and Turnstile depends on runtime environment secrets and is `[UNVERIFIED]` from repo files alone.
 - `/404.html` emits `noindex, nofollow`, omits `<link rel="canonical">`, and serves a genuine HTTP `404` status on Cloudflare Pages.
 - `/v/*` private vault URLs are disallowed in `robots.txt`, rewritten to `dist/vault.html` (HTTP `200` client-only shell), and carry `X-Robots-Tag: noindex, nofollow` plus `Referrer-Policy: no-referrer`.
   - **Nuance:** Because `/v/` is disallowed in `robots.txt`, Googlebot will not crawl those pages to read the `noindex` meta tag. Do not link publicly to live private vault URLs, and consider removing `Disallow: /v/` only if you ever need Google to actively de-index a publicly linked vault URL.

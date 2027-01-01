@@ -6,6 +6,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { HomePage } from './pages/HomePage';
 import { PrivacyPage, TermsPage } from './pages/LegalPages';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { SecurityPage } from './pages/SecurityPage';
 import {
   buildStructuredData,
   getRouteMeta,
@@ -54,6 +55,9 @@ export function renderRoute(pathname: string): PrerenderResult {
       break;
     case 'forgot-password':
       pageNode = <ForgotPasswordPage onNavigate={noop} />;
+      break;
+    case 'security':
+      pageNode = <SecurityPage onNavigate={noop} />;
       break;
     case 'privacy':
       pageNode = <PrivacyPage onNavigate={noop} />;

@@ -1,7 +1,7 @@
 # Product Requirements Document (PRD): VaultLink
 
 ## 1. Executive Summary
-**VaultLink** is a free, zero-knowledge, password-encrypted cloud folder web application built exclusively on Cloudflare. Users can upload personal documents and media without logging in, protect the folder with a single passphrase, and receive a shareable link. From any device and browser, without signing in, they can open the link, enter their passphrase, and view, manage, or download their files. An optional third-party login (Google) provides a personal dashboard to keep track of created vault links.
+**VaultLink** is a free, zero-knowledge, password-encrypted cloud folder web application built exclusively on Cloudflare. Users can upload personal documents and media without logging in, protect the folder with a single passphrase, and receive a shareable link. From any device and browser, without signing in, they can open the link, enter their passphrase, and view, manage, or download their files. An optional passwordless/third-party login (Google, GitHub, email magic links, and WebAuthn passkeys when enabled on the deployment) provides a personal dashboard to keep track of created vault links.
 
 ---
 
@@ -20,14 +20,14 @@ Conventional cloud storage providers require account logins on every device, cre
 
 ### 4.1 Vault Creation & Upload (No Login Required)
 - Users land on `/` and drag-and-drop or select files (PDFs, images, plain text/markdown, audio/video).
-- **Single Passphrase:** Users set one Vault Passphrase for the combined upload/folder, enforced by a **minimum password rule** (at least 12 characters) with a real-time strength indicator and built-in passphrase generator.
-- **Mandatory Expiration (TTL):** Users choose a retention period during upload: **7, 30, 90, or 360 days** (default 30 days).
-- **Bot Verification:** Cloudflare Turnstile verification is required before vault creation.
+- **Single Passphrase:** Users set one Vault Passphrase for the combined upload/folder, enforced by a **minimum password rule** (at least **8 characters**, per `MIN_PASSPHRASE_LENGTH` in `src/shared/schemas.ts`) with a real-time strength indicator and built-in passphrase generator.
+- **Mandatory Expiration (TTL):** Users choose a retention period during upload: **24 hours (1 day), 7, 30, 90, or 360 days** (default 30 days, per `ALLOWED_TTL_DAYS` in `src/shared/schemas.ts`).
+- **Bot Verification:** Cloudflare Turnstile verification is enforced when enabled on the deployment (`turnstileEnabled`). Live production Turnstile key configuration is `[UNVERIFIED]` from repo files alone.
 - **Encrypted Metadata:** Files, original filenames, and MIME types are encrypted client-side inside `manifest.enc` before leaving the browser so the server never sees sensitive filenames.
-- Upon completion, the user receives a unique URL (for example, `https://vaultlink.app/v/8f92kLmP`) and a scannable SVG QR code.
+- Upon completion, the user receives a unique URL (for example, `https://vaultlink-app.pages.dev/v/8f92kLmP`) and a scannable SVG QR code.
 
 ### 4.2 Vault Access & Decryption (No Login Required)
-- Opening `/v/:vaultId` on any device displays a focused decryption gate prompting for the Vault Passphrase (protected by Cloudflare Turnstile before issuing presigned download URLs).
+- Opening `/v/:vaultId` on any device displays a focused decryption gate prompting for the Vault Passphrase (protected by Cloudflare Turnstile when enabled on the deployment before issuing presigned download URLs).
 - The client decrypts a verification canary (`"vaultlink:ok"`) and the folder manifest in memory:
   - If canary decryption fails, the UI displays a clear "Incorrect passphrase" message.
   - If the canary succeeds but a file fails to decrypt, the UI reports a corrupted file or network error instead of blaming the password.
@@ -39,7 +39,7 @@ Conventional cloud storage providers require account logins on every device, cre
 - **URL State Persistence:** Sync active sort order, file-type filter, and search query to URL query parameters.
 
 ### 4.4 Optional Login & Dashboard
-- Signing in is **100% optional** and uses third-party OAuth (Google).
+- Signing in is **100% optional** and supports Google, GitHub, email magic links, and WebAuthn passkeys when enabled on the deployment (`worker/migrations/0002_multi_auth.sql`). Which providers are actively enabled in live production depends on runtime secrets/env vars and is `[UNVERIFIED]` from repo files alone.
 - Signed-in users can access `/dashboard` to view a list of vaults they created while logged in (showing vault ID, link, expiration date, and total encrypted size) and delete expired or unwanted vaults.
 - **Zero-Knowledge Preserved:** Even when logged in, VaultLink never stores passphrases, encryption keys, or plaintext filenames.
 
@@ -49,7 +49,7 @@ Conventional cloud storage providers require account logins on every device, cre
 - **Abuse & Takedown:** Unauthenticated **Report Vault** action on every vault page, paired with an Admin Kill-Switch API route to purge abusive vaults immediately.
 - **Orphan & Expiry Cleanup:** Daily scheduled job deletes expired vaults and orphaned R2 blobs.
 - **Lock Action:** Prominent `Lock Vault` button immediately clears the in-memory `CryptoKey` and revokes all decrypted Blob URLs.
-- **Complete State Coverage:** Intentional empty states, geometry-matched skeleton loaders, React Error Boundaries, custom branded `404` page, and Privacy Policy / Terms of Service pages.
+- **Complete State Coverage:** Intentional empty states, geometry-matched skeleton loaders, React Error Boundaries, custom branded `404` page, `/security` architecture page, and Privacy Policy / Terms of Service pages.
 
 ---
 

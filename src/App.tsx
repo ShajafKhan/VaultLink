@@ -28,6 +28,8 @@ const loadSignupPage = () =>
   import('./pages/AuthPages').then((m) => ({ default: m.SignupPage }));
 const loadForgotPasswordPage = () =>
   import('./pages/AuthPages').then((m) => ({ default: m.ForgotPasswordPage }));
+const loadSecurityPage = () =>
+  import('./pages/SecurityPage').then((m) => ({ default: m.SecurityPage }));
 const loadPrivacyPage = () =>
   import('./pages/LegalPages').then((m) => ({ default: m.PrivacyPage }));
 const loadTermsPage = () =>
@@ -42,6 +44,7 @@ const DashboardPage = lazy(loadDashboardPage);
 const LoginPage = lazy(loadLoginPage);
 const SignupPage = lazy(loadSignupPage);
 const ForgotPasswordPage = lazy(loadForgotPasswordPage);
+const SecurityPage = lazy(loadSecurityPage);
 const PrivacyPage = lazy(loadPrivacyPage);
 const TermsPage = lazy(loadTermsPage);
 const NotFoundPage = lazy(loadNotFoundPage);
@@ -60,6 +63,8 @@ export function preloadRouteChunk(pathname: string): Promise<unknown> {
       return loadSignupPage();
     case 'forgot-password':
       return loadForgotPasswordPage();
+    case 'security':
+      return loadSecurityPage();
     case 'privacy':
       return loadPrivacyPage();
     case 'terms':
@@ -313,6 +318,17 @@ export function AppShell({
                   New Vault
                 </a>
                 <a
+                  href="/security"
+                  onClick={(e) => {
+                    if (!shouldInterceptLink(e)) return;
+                    e.preventDefault();
+                    onNavigate('/security');
+                  }}
+                  className="hover:underline min-h-[44px] inline-flex items-center whitespace-nowrap"
+                >
+                  Security
+                </a>
+                <a
                   href="/privacy"
                   onClick={(e) => {
                     if (!shouldInterceptLink(e)) return;
@@ -484,6 +500,7 @@ export function App({ initialPath }: AppProps = {}) {
             <SignupPage user={user} onAuthChange={handleAuthChange} onNavigate={navigate} />
           )}
           {route.page === 'forgot-password' && <ForgotPasswordPage onNavigate={navigate} />}
+          {route.page === 'security' && <SecurityPage onNavigate={navigate} />}
           {route.page === 'privacy' && <PrivacyPage onNavigate={navigate} />}
           {route.page === 'terms' && <TermsPage onNavigate={navigate} />}
           {route.page === 'notfound' && <NotFoundPage onNavigate={navigate} />}

@@ -56,6 +56,7 @@ export type AppRoute =
   | { page: 'login' }
   | { page: 'signup' }
   | { page: 'forgot-password' }
+  | { page: 'security' }
   | { page: 'privacy' }
   | { page: 'terms' }
   | { page: 'notfound' };
@@ -83,6 +84,7 @@ export const STATIC_ROUTE_SLUGS = new Set([
   '/login',
   '/signup',
   '/forgot-password',
+  '/security',
   '/privacy',
   '/terms',
 ]);
@@ -108,6 +110,7 @@ export function matchRoute(pathname: string): AppRoute {
   if (normalized === '/login') return { page: 'login' };
   if (normalized === '/signup') return { page: 'signup' };
   if (normalized === '/forgot-password') return { page: 'forgot-password' };
+  if (normalized === '/security') return { page: 'security' };
   if (normalized === '/privacy') return { page: 'privacy' };
   if (normalized === '/terms') return { page: 'terms' };
   const vaultMatch = normalized.match(/^\/v\/([^/]+)$/);
@@ -144,6 +147,19 @@ export function getRouteMeta(route: AppRoute): RouteMeta {
         breadcrumbs: [
           { label: 'Home', href: '/' },
           { label: 'New Vault', href: '/new' },
+        ],
+      };
+    case 'security':
+      return {
+        title: 'Security Architecture | VaultLink',
+        description:
+          'Technical overview of VaultLink v1 client-side encryption (PBKDF2-SHA-256, HKDF, AES-256-GCM), D1/R2 data-at-rest boundaries, threat model, and DevTools verification steps.',
+        robots: 'index, follow',
+        canonicalPath: '/security',
+        ogPath: '/security',
+        breadcrumbs: [
+          { label: 'Home', href: '/' },
+          { label: 'Security', href: '/security' },
         ],
       };
     case 'privacy':

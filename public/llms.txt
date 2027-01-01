@@ -6,16 +6,19 @@
 
 - [Home](https://vaultlink-app.pages.dev/): Product overview, security specifications, vault lookup, FAQ, and creator info.
 - [New Vault](https://vaultlink-app.pages.dev/new): Upload files, choose a passphrase and expiration window (24 hours to 360 days), and encrypt locally.
+- [Security](https://vaultlink-app.pages.dev/security): Cryptographic flow, D1/R2 data-at-rest table, threat model matrix, and DevTools self-check.
 - [Privacy Policy](https://vaultlink-app.pages.dev/privacy): What the server stores, what never leaves the browser, and expiration rules.
 - [Terms of Service](https://vaultlink-app.pages.dev/terms): Acceptable use, no passphrase recovery, storage limits, and abuse reporting.
 
 ## Security Model
 
 - Client-side encryption only via the native Web Crypto API (`crypto.subtle`).
-- Key derivation: `PBKDF2` (`SHA-256`, `600,000` iterations, 16-byte random salt) followed by `HKDF-SHA-256` domain separation for the `AES-256-GCM` encryption key and a separate 256-bit `edit_token`.
+- Key derivation: `PBKDF2` (`SHA-256`, `600,000` iterations, 16-byte random salt) followed by `HKDF-SHA-256` domain separation (`vaultlink-enc-v1` / `vaultlink-edit-v1`) for the `AES-256-GCM` encryption key and a separate 256-bit `edit_token`.
 - Fresh cryptographically random 12-byte IV per file and manifest encryption operation.
-- Zero passphrase storage: passphrases and derived keys remain in volatile memory only and cannot be recovered if lost.
-- Limits: 50 MB per file, 250 MB per vault, expiration windows of 24 hours, 7, 30, 90, or 360 days.
+- Zero passphrase storage: passphrases and derived keys remain in volatile memory only and cannot be recovered if lost. In v1, the single passphrase grants both decrypt and edit/delete rights.
+- Passphrase minimum: 8 characters. Limits: 50 MB per file, 250 MB per vault, expiration windows of 24 hours, 7, 30, 90, or 360 days.
+- Optional dashboard sign-in (no account required for vaults) supports Google, GitHub, email magic links, and WebAuthn passkeys when enabled on the deployment. Live production enablement is not verifiable from repository files alone.
+- Audit status: No independent third-party cryptographic audit yet; not SOC 2, ISO 27001, or HIPAA certified.
 - Private vault links (`/v/:vaultId`) are intentionally disallowed from crawling and indexing.
 
 ## Full Documentation

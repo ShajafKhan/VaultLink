@@ -15,6 +15,12 @@
 /new/
   X-Robots-Tag: index, follow
 
+/security
+  X-Robots-Tag: index, follow
+
+/security/
+  X-Robots-Tag: index, follow
+
 /privacy
   X-Robots-Tag: index, follow
 
@@ -88,5 +94,9 @@
   Cache-Control: public, max-age=3600
 
 /llms-full.txt
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=3600
+
+/.well-known/security.txt
   Content-Type: text/plain; charset=utf-8
   Cache-Control: public, max-age=3600

@@ -10,9 +10,13 @@ Maintainer: Shajaf Khan (https://github.com/ShajafKhan)
 
 - `/` — Landing page with product overview, vault ID/link lookup, security specifications ledger, frequently asked questions, and creator attribution. (Indexable)
 - `/new` — Vault creation flow: drag-and-drop or browse files, optional encrypted folder label, optional custom URL slug, passphrase input and generator, expiration selector, optional Cloudflare Turnstile check, client-side encryption, and shareable link + QR code modal. (Indexable)
+- `/security` — Technical security architecture covering v1 crypto flow, D1/R2 data-at-rest boundaries, threat model matrix, non-audited disclaimer, and DevTools self-check. (Indexable)
 - `/privacy` — Privacy policy describing what opaque metadata the server stores, what plaintext data never leaves the browser, and expiration/deletion behavior. (Indexable)
 - `/terms` — Terms of service covering acceptable use, permanent data loss when passphrases are lost, storage caps, and abuse reporting. (Indexable)
-- `/dashboard` — Optional account dashboard via Google OAuth to view, link, and delete vaults with opaque metadata only. (Noindex, follow)
+- `/dashboard` — Optional account dashboard to view, link, and delete vaults with opaque metadata only. Supports Google, GitHub, email magic links, and WebAuthn passkeys when enabled on the deployment. (Noindex, follow)
+- `/login` — Optional passwordless sign-in page (Google, GitHub, passkey, or email magic link). (Noindex, follow)
+- `/signup` — Optional passwordless account creation page. (Noindex, follow)
+- `/forgot-password` — Account access recovery guidance via email link or OAuth (lost vault passphrases cannot be recovered). (Noindex, follow)
 - `/v/:vaultId` — Private encrypted vault decryption gate and workspace. Intentionally disallowed in `robots.txt` and tagged `noindex, nofollow`.
 
 ## Cryptographic Protocol
@@ -44,14 +48,16 @@ Maintainer: Shajaf Khan (https://github.com/ShajafKhan)
 - 16-byte random salt and 12-byte IVs
 - Opaque encrypted manifest and file blobs in Cloudflare R2
 - `SHA-256` hash of the derived `edit_token`
-- Encrypted byte sizes, `manifest_version`, creation timestamp, and expiration timestamp
-- Abuse reports submitted via `POST /api/vaults/:id/report`
+- Encrypted byte sizes, `manifest_version`, `manifest_ready`, creation timestamp, and expiration timestamp
+- Short-lived single-use transfer tokens (`blob_tokens`) and rate-limit buckets (`rate_limits`)
+- Abuse reports submitted via `POST /api/vaults/:id/report` (`abuse_reports`: ID, vault ID, reason, optional note, timestamp)
+- Optional dashboard account records when signed in (`0001_init.sql` / `0002_multi_auth.sql`): `users`, `sessions`, `auth_identities`, `email_login_tokens` (SHA-256 hashes only), `webauthn_credentials` (public keys only), and `webauthn_challenges`
 
 **Never leaves the browser:**
 - Plaintext file contents
 - Original filenames
 - MIME types
-- Encrypted folder labels
+- Encrypted folder labels and vault notes
 - User passphrases or derived `AES-256-GCM` encryption keys
 
 ## Infrastructure Architecture
@@ -61,6 +67,7 @@ Maintainer: Shajaf Khan (https://github.com/ShajafKhan)
 - **Database & Object Storage:** Cloudflare D1 (SQLite with parameterized queries and versioned migrations) and Cloudflare R2 (short-lived single-use opaque upload/download tokens).
 - **Security Headers:** HSTS (`max-age=31536000; includeSubDomains`), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, restrictive `Permissions-Policy`, and Content Security Policy (CSP).
 - **Memory & Preview Hygiene:** Inline previews for images, PDFs, text/markdown, audio, and video enforce allowlisted MIME types. Object URLs are revoked via `URL.revokeObjectURL()` when previews close, downloads complete, a vault is locked, or the component unmounts.
+- **Audit Status & v1 Limitations:** No independent third-party cryptographic audit has been completed yet, and VaultLink is not SOC 2, ISO 27001, or HIPAA certified. In v1, the single passphrase derives both the encryption key and `edit_token`. Live production auth-provider and Turnstile enablement cannot be verified from repository files alone.
 
 ## API Surface (Summary)
 
@@ -85,7 +92,7 @@ No. Passphrases never leave your browser and are never stored on any server. If 
 The server only sees opaque encrypted blobs, the vault ID, a 16-byte random salt, 12-byte initialization vectors, the SHA-256 hash of a derived edit token, byte sizes, and the expiration timestamp. Plaintext files, filenames, MIME types, and folder labels stay encrypted client-side.
 
 ### Do I need an account to create or open a vault?
-No. VaultLink works without sign-in. Share one vault link and one passphrase to decrypt and manage files from any modern browser.
+No. You can upload files, encrypt them locally, and share one vault link and passphrase without creating an account. Optional dashboard sign-in supports Google, GitHub, email magic links, and passkeys when enabled on the deployment so you can keep track of vault links, link existing vaults, and delete them anytime.
 
 ### How long do encrypted vaults stay online?
 Vaults automatically expire and are queued for permanent deletion after 24 hours, 7, 30, 90, or 360 days depending on the window chosen during creation. Vault holders can also delete individual files or remove an entire vault immediately.
@@ -93,5 +100,5 @@ Vaults automatically expire and are queued for permanent deletion after 24 hours
 ### What are the file and vault size limits?
 Each file can be up to 50 MB plaintext, and each vault supports up to 250 MB total encrypted capacity (including the 16-byte AES-GCM authentication tag per file).
 
-### Does VaultLink scan or index private vault URLs?
+### Are private vault links indexed by search engines?
 No. Private vault paths under `/v/` are disallowed in `robots.txt` and tagged `X-Robots-Tag: noindex, nofollow`. VaultLink also sends `Referrer-Policy: no-referrer` so vault URLs are not leaked in referrer headers.
