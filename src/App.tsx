@@ -2,7 +2,7 @@ import { lazy, type ReactNode, Suspense, useCallback, useEffect, useState } from
 import { getAuthSession } from './api/client';
 import { shouldInterceptLink } from './components/Breadcrumb';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { FolderLockIcon, MoonIcon, SunIcon } from './components/Icons';
+import { MoonIcon, SunIcon } from './components/Icons';
 import { ElasticScrollWrapper } from './components/ui/elastic-scroll-wrapper';
 import { Skeleton } from './components/ui/skeleton';
 import { HomePage } from './pages/HomePage';
