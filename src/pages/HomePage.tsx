@@ -1,6 +1,9 @@
 import { type FormEvent, useState } from 'react';
 import { shouldInterceptLink } from '../components/Breadcrumb';
-import { ArrowRightIcon, FolderLockIcon, LinkIcon } from '../components/Icons';
+import { ArrowRightIcon, FolderLockIcon, LinkIcon, RefreshIcon } from '../components/Icons';
+import { CipherDecryptText } from '../components/landing/CipherDecryptText';
+import { InteractiveVaultPreview } from '../components/landing/InteractiveVaultPreview';
+import { LiveEncryptionWorkbench } from '../components/landing/LiveEncryptionWorkbench';
 import { Button, buttonVariants } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { AUTHOR_PROFILE, FAQ_ITEMS } from '../shared/seo';
@@ -9,6 +12,8 @@ import { extractVaultId } from '../shared/vaultUrl';
 interface HomePageProps {
   onNavigate: (path: string) => void;
 }
+
+const HERO_HEADLINE = 'Private cloud folders locked before they leave your browser.';
 
 const SPECS = [
   {
@@ -48,6 +53,7 @@ const SPECS = [
 export function HomePage({ onNavigate }: HomePageProps) {
   const [vaultInput, setVaultInput] = useState('');
   const [lookupError, setLookupError] = useState<string | null>(null);
+  const [heroReplayKey, setHeroReplayKey] = useState(0);
 
   function handleOpenVault(e: FormEvent) {
     e.preventDefault();
@@ -63,11 +69,15 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
   return (
     <div className="space-y-16 sm:space-y-20 handoff-in">
-      {/* Editorial Hero */}
+      {/* Editorial Hero with On-Load Cipher Decrypt */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-end pt-2 sm:pt-6">
         <div className="lg:col-span-8 space-y-6">
           <h1 className="text-4xl sm:text-5xl font-semibold tracking-tight leading-[1.08]">
-            Private cloud folders locked before they leave your browser.
+            <CipherDecryptText
+              text={HERO_HEADLINE}
+              durationMs={1150}
+              replayKey={heroReplayKey}
+            />
           </h1>
           <p className="text-base sm:text-lg max-w-[58ch]" style={{ color: 'var(--text-secondary)' }}>
             VaultLink creates time-bounded, editable multi-file folders encrypted locally with AES-256-GCM. Files, filenames, and file types stay opaque to the server, with inline previews, browser-side ZIP export, and no account required.
@@ -89,10 +99,20 @@ export function HomePage({ onNavigate }: HomePageProps) {
             <Button
               size="lg"
               variant="outline"
-              onClick={() => document.getElementById('home-vault-lookup')?.focus()}
+              onClick={() => document.getElementById('live-demo')?.scrollIntoView({ behavior: 'smooth' })}
             >
-              Open Existing Vault
+              Try live demo
             </Button>
+            <button
+              type="button"
+              onClick={() => setHeroReplayKey((k) => k + 1)}
+              className="inline-flex items-center gap-1.5 text-xs font-mono-tabular px-2 min-h-[44px] cursor-pointer hover:text-[var(--text-primary)] btn-transition"
+              style={{ color: 'var(--text-muted)' }}
+              aria-label="Replay hero headline decrypt animation"
+            >
+              <RefreshIcon className="w-3.5 h-3.5" />
+              <span>Replay</span>
+            </button>
           </div>
         </div>
 
@@ -139,6 +159,12 @@ export function HomePage({ onNavigate }: HomePageProps) {
           )}
         </form>
       </section>
+
+      {/* Live Web Crypto Workbench */}
+      <LiveEncryptionWorkbench />
+
+      {/* Interactive Local Sample Vault Preview */}
+      <InteractiveVaultPreview onNavigate={onNavigate} />
 
       {/* Architecture / Security Specifications Ledger */}
       <section aria-labelledby="specs-heading" className="space-y-4">

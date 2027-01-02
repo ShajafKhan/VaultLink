@@ -629,6 +629,15 @@
   }
 }
 
+/* On-load hero cipher decrypt glyphs */
+.cipher-glyph {
+  font-family: var(--font-mono);
+  font-weight: 400;
+  color: var(--text-muted);
+  display: inline-block;
+  min-width: 0.62ch;
+}
+
 /* Refined tactile micro-interactions */
 .interactive-row {
   transition:
