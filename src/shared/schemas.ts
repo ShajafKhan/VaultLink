@@ -158,6 +158,44 @@ export const reportVaultRequestSchema = z.object({
   note: z.string().trim().max(500).optional(),
 });
 
+export const RECENTLY_DELETED_RETENTION_DAYS = 30;
+export const RECENTLY_DELETED_RETENTION_MS = RECENTLY_DELETED_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+export const MAX_VAULT_ACTIVITY_ENTRIES = 300;
+export const MAX_VAULT_FOLDERS = 500;
+
+export const vaultActivityActionValues = [
+  'vault_created',
+  'vault_unlocked',
+  'file_uploaded',
+  'file_created',
+  'file_renamed',
+  'file_moved',
+  'file_replaced',
+  'file_deleted',
+  'file_restored',
+  'file_purged',
+  'folder_created',
+  'folder_renamed',
+  'title_updated',
+  'note_updated',
+  'link_copied',
+  'share_opened',
+  'trash_emptied',
+  'manifest_reloaded',
+] as const;
+
+export type VaultActivityAction = (typeof vaultActivityActionValues)[number];
+
+export const vaultActivityEntrySchema = z.object({
+  id: z.string().min(1).max(64),
+  action: z.enum(vaultActivityActionValues),
+  at: z.string().min(1).max(64),
+  target: z.string().max(255).optional(),
+  detail: z.string().max(200).optional(),
+});
+
+export type VaultActivityEntry = z.infer<typeof vaultActivityEntrySchema>;
+
 export const manifestFileEntrySchema = z.object({
   id: z.string().regex(FILE_ID_REGEX),
   name: z.string().min(1).max(255),
@@ -165,6 +203,8 @@ export const manifestFileEntrySchema = z.object({
   size: z.number().int().min(0).max(MAX_FILE_BYTES),
   iv: z.string().regex(BASE64_12_BYTES_REGEX),
   uploadedAt: z.string().min(1).max(64),
+  folder: z.string().max(255).optional(),
+  deletedAt: z.string().max(64).optional(),
 });
 
 export type ManifestFileEntry = z.infer<typeof manifestFileEntrySchema>;
@@ -177,6 +217,8 @@ export const vaultManifestSchema = z.object({
   vaultName: z.string().trim().min(1).max(120),
   note: z.string().max(MAX_NOTE_CHARS).optional(),
   files: z.array(manifestFileEntrySchema).max(2000),
+  folders: z.array(z.string().min(1).max(255)).max(MAX_VAULT_FOLDERS).optional(),
+  activityLog: z.array(vaultActivityEntrySchema).max(MAX_VAULT_ACTIVITY_ENTRIES).optional(),
 });
 
 export type VaultManifest = z.infer<typeof vaultManifestSchema>;

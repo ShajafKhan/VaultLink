@@ -6,6 +6,7 @@ import { CheckIcon, ClockIcon, CopyIcon, DownloadIcon, ExternalLinkIcon, LinkIco
 import { Modal } from './Modal';
 import { QrCode } from './QrCode';
 import { Button } from './ui/button';
+import { TextDecode, TextMorph } from './ui/text-motion';
 
 interface VaultCreatedModalProps {
   open: boolean;
@@ -14,6 +15,7 @@ interface VaultCreatedModalProps {
   expiresAt: string;
   title?: string;
   onOpenVault?: () => void;
+  onCopied?: () => void;
 }
 
 function formatExpiry(iso: string): string {
@@ -66,6 +68,7 @@ export function VaultCreatedModal({
   expiresAt,
   title = 'Vault ready to share',
   onOpenVault,
+  onCopied,
 }: VaultCreatedModalProps) {
   const [copied, setCopied] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -76,6 +79,7 @@ export function VaultCreatedModal({
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopied(true);
+      onCopied?.();
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
       const input = document.getElementById('vault-share-url-input') as HTMLInputElement | null;
@@ -190,7 +194,7 @@ export function VaultCreatedModal({
                     ) : (
                       <CopyIcon className="w-3.5 h-3.5" />
                     )}
-                    {copied ? 'Copied' : 'Copy'}
+                    <TextMorph text={copied ? 'Copied' : 'Copy'} />
                   </Button>
                 </div>
                 <p className="text-xs mt-2" style={{ color: 'var(--text-muted)' }}>
@@ -200,7 +204,7 @@ export function VaultCreatedModal({
 
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
                 <span>
-                  ID: <span className="font-mono-tabular">{vaultId}</span>
+                  ID: <TextDecode text={vaultId} className="font-mono-tabular" />
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="tabular-nums">

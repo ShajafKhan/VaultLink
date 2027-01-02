@@ -1,7 +1,10 @@
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Copy,
   Download,
@@ -13,28 +16,36 @@ import {
   FileAudio,
   FileCode2,
   FileImage,
+  FilePlus2,
   FileSpreadsheet,
   FileText,
   FileVideo,
   Flag,
+  Folder,
+  FolderInput,
   FolderLock,
   FolderOpen,
   FolderPlus,
+  History,
   KeyRound,
   LayoutGrid,
   Link2,
   List,
   Lock,
   LogIn,
+  Maximize2,
+  Minimize2,
   Moon,
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Share2,
   ShieldCheck,
   Sun,
   Trash2,
+  Undo2,
   Unlock,
   UploadCloud,
   UserPlus,
@@ -175,6 +186,50 @@ export function LogInIcon({ className = 'w-4 h-4' }: IconProps) {
 
 export function UserPlusIcon({ className = 'w-4 h-4' }: IconProps) {
   return <UserPlus className={className} aria-hidden="true" />;
+}
+
+export function ActivityIcon({ className = 'w-4 h-4' }: IconProps) {
+  return <Activity className={className} aria-hidden="true" />;
+}
+
+export function ChevronLeftIcon({ className = 'w-4 h-4' }: IconProps) {
+  return <ChevronLeft className={className} aria-hidden="true" />;
+}
+
+export function ChevronRightIcon({ className = 'w-4 h-4' }: IconProps) {
+  return <ChevronRight className={className} aria-hidden="true" />;
+}
+
+export function FilePlusIcon({ className = 'w-4 h-4' }: IconProps) {
+  return <FilePlus2 className={className} aria-hidden="true" />;
+}
+
+export function FolderIcon({ className = 'w-4 h-4' }: IconProps) {
+  return <Folder className={className} aria-hidden="true" />;
+}
+
+export function FolderInputIcon({ className = 'w-4 h-4' }: IconProps) {
+  return <FolderInput className={className} aria-hidden="true" />;
+}
+
+export function HistoryIcon({ className = 'w-4 h-4' }: IconProps) {
+  return <History className={className} aria-hidden="true" />;
+}
+
+export function MaximizeIcon({ className = 'w-4 h-4' }: IconProps) {
+  return <Maximize2 className={className} aria-hidden="true" />;
+}
+
+export function MinimizeIcon({ className = 'w-4 h-4' }: IconProps) {
+  return <Minimize2 className={className} aria-hidden="true" />;
+}
+
+export function RotateCcwIcon({ className = 'w-4 h-4' }: IconProps) {
+  return <RotateCcw className={className} aria-hidden="true" />;
+}
+
+export function UndoIcon({ className = 'w-4 h-4' }: IconProps) {
+  return <Undo2 className={className} aria-hidden="true" />;
 }
 
 export function GoogleIcon({ className = 'w-4 h-4' }: IconProps) {

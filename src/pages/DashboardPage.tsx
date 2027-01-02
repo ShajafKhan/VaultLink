@@ -19,12 +19,15 @@ import { useAuthProviderConfig } from '../components/AuthOptionsPanel';
 import { Breadcrumb, shouldInterceptLink } from '../components/Breadcrumb';
 import { ConfirmModal } from '../components/ConfirmModal';
 import {
+  ActivityIcon,
   AlertTriangleIcon,
+  ArrowRightIcon,
   CheckIcon,
   CopyIcon,
   ExternalLinkIcon,
   EyeIcon,
   EyeOffIcon,
+  HistoryIcon,
   KeyIcon,
   LinkIcon,
   RefreshIcon,
@@ -37,6 +40,16 @@ import { Badge } from '../components/ui/badge';
 import { Button, buttonVariants } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Skeleton } from '../components/ui/skeleton';
+import { useDelayedLoading } from '../components/ui/smart-skeleton';
+import { type SwipeActionItem, SwipeActionRow } from '../components/ui/swipe-action-row';
+import { OdometerValue, TextDecode, TextMorph } from '../components/ui/text-motion';
+import {
+  ACCOUNT_ACTIVITY_LABELS,
+  type AccountLogEntry,
+  getAccountLogs,
+  logAccountEvent,
+} from '../lib/activityLog';
+import { formatExactDateTime } from '../lib/vaultFs';
 import {
   allowedEmailSchema,
   formatAccessModeLabel,
@@ -100,6 +113,9 @@ export function DashboardPage({
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [vaults, setVaults] = useState<DashboardVaultSummary[]>([]);
   const [loadingVaults, setLoadingVaults] = useState(false);
+  const showVaultsSkeleton = useDelayedLoading(loadingVaults && vaults.length === 0, 300);
+  const [recentLogs, setRecentLogs] = useState<AccountLogEntry[]>([]);
+  const [collapsingVaultIds, setCollapsingVaultIds] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -123,6 +139,10 @@ export function DashboardPage({
   const [accessEmailsDraft, setAccessEmailsDraft] = useState('');
   const [savingAccess, setSavingAccess] = useState(false);
   const [accessError, setAccessError] = useState<string | null>(null);
+
+  const refreshRecentLogs = useCallback(() => {
+    setRecentLogs(getAccountLogs(user?.id ?? null).slice(0, 5));
+  }, [user?.id]);
 
   useEffect(() => {
     let active = true;
@@ -186,11 +206,13 @@ export function DashboardPage({
     if (user) {
       void loadVaults();
       void loadPasskeys();
+      refreshRecentLogs();
     } else {
       setVaults([]);
       setPasskeys([]);
+      setRecentLogs([]);
     }
-  }, [user, loadVaults, loadPasskeys]);
+  }, [user, loadVaults, loadPasskeys, refreshRecentLogs]);
 
   async function handleAddPasskey(e: FormEvent) {
     e.preventDefault();
@@ -207,6 +229,8 @@ export function DashboardPage({
         onAuthChange?.(user, [...providers, 'passkey']);
       }
       setPasskeyLabel('');
+      logAccountEvent({ action: 'passkey_added', detail: passkey.label, userId: user.id });
+      refreshRecentLogs();
       setStatusMessage(`Added passkey "${passkey.label}".`);
     } catch (err) {
       if (err instanceof DOMException && err.name === 'NotAllowedError') {
@@ -229,6 +253,8 @@ export function DashboardPage({
       if (next.length === 0) {
         onAuthChange?.(user, providers.filter((p) => p !== 'passkey'));
       }
+      logAccountEvent({ action: 'passkey_removed', userId: user.id });
+      refreshRecentLogs();
       setStatusMessage('Passkey removed.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not remove passkey.');
@@ -348,6 +374,8 @@ export function DashboardPage({
       setLinkPassphrase('');
       setLinkVaultInput('');
       setLinkModalOpen(false);
+      logAccountEvent({ action: 'vault_linked', vaultId: vault.vaultId, userId: user?.id });
+      refreshRecentLogs();
       setStatusMessage(`Linked vault ${vault.vaultId} to your account.`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -371,6 +399,8 @@ export function DashboardPage({
     try {
       await navigator.clipboard.writeText(link);
       setCopiedId(vaultId);
+      logAccountEvent({ action: 'link_copied', vaultId, userId: user?.id });
+      refreshRecentLogs();
       setStatusMessage(`Copied link for ${vaultId}.`);
       window.setTimeout(() => {
         setCopiedId((prev) => (prev === vaultId ? null : prev));
@@ -385,15 +415,24 @@ export function DashboardPage({
     const targetId = pendingDeleteId;
     setDeleting(true);
     setError(null);
+    setCollapsingVaultIds((prev) => new Set(prev).add(targetId));
     try {
+      await new Promise((resolve) => window.setTimeout(resolve, 200));
       await deleteOwnedVault(targetId);
       setVaults((prev) => prev.filter((v) => v.vaultId !== targetId));
       setPendingDeleteId(null);
+      logAccountEvent({ action: 'vault_deleted', vaultId: targetId, userId: user?.id });
+      refreshRecentLogs();
       setStatusMessage(`Deleted vault ${targetId}.`);
     } catch (err) {
       setPendingDeleteId(null);
       setError(err instanceof Error ? err.message : 'Failed to delete vault.');
     } finally {
+      setCollapsingVaultIds((prev) => {
+        const next = new Set(prev);
+        next.delete(targetId);
+        return next;
+      });
       setDeleting(false);
     }
   }
@@ -403,6 +442,7 @@ export function DashboardPage({
     setError(null);
     try {
       await logout();
+      logAccountEvent({ action: 'account_logout', userId: user?.id });
       onAuthChange?.(null, []);
       setVaults([]);
       setPasskeys([]);
@@ -422,6 +462,11 @@ export function DashboardPage({
       ...(passkeys.length > 0 ? (['passkey'] as AuthProvider[]) : []),
     ])
   );
+  const totalBytesAllVaults = vaults.reduce((sum, v) => sum + v.totalBytes, 0);
+  const expiringSoonCount = vaults.filter((v) => {
+    const ms = Date.parse(v.expiresAt);
+    return !Number.isNaN(ms) && ms - Date.now() < 7 * 24 * 60 * 60 * 1000;
+  }).length;
 
   return (
     <div className={user ? 'space-y-8 handoff-in' : 'max-w-[640px] space-y-6 handoff-in'}>
@@ -522,15 +567,60 @@ export function DashboardPage({
           <Skeleton className="h-11 w-48" />
         </div>
       ) : user ? (
-        <section className="space-y-4" aria-label="Your vaults">
+        <section className="space-y-6 content-reveal" aria-label="Your vaults">
           <p className="text-sm max-w-[68ch]" style={{ color: 'var(--text-secondary)' }}>
             Vaults created while signed in or linked with their passphrase appear here with opaque metadata only. Passphrases, encryption keys, and filenames never leave your browser.
           </p>
 
+          {/* Compact stats strip with rolling odometer digits */}
+          {vaults.length > 0 && (
+            <dl
+              className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x border radius-token"
+              style={{
+                borderColor: 'var(--border-hairline)',
+                backgroundColor: 'var(--bg-surface)',
+              }}
+            >
+              <div className="px-4 py-3.5 space-y-0.5" style={{ borderColor: 'var(--border-hairline)' }}>
+                <dt className="text-[11px] uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+                  Linked vaults
+                </dt>
+                <dd className="text-xl font-semibold font-mono-tabular">
+                  <OdometerValue value={vaults.length} />
+                </dd>
+              </div>
+              <div className="px-4 py-3.5 space-y-0.5" style={{ borderColor: 'var(--border-hairline)' }}>
+                <dt className="text-[11px] uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+                  Encrypted storage
+                </dt>
+                <dd className="text-xl font-semibold font-mono-tabular">
+                  <OdometerValue value={formatBytes(totalBytesAllVaults)} />
+                </dd>
+              </div>
+              <div className="px-4 py-3.5 space-y-0.5" style={{ borderColor: 'var(--border-hairline)' }}>
+                <dt className="text-[11px] uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+                  Expiring within 7 days
+                </dt>
+                <dd
+                  className="text-xl font-semibold font-mono-tabular"
+                  style={{
+                    color: expiringSoonCount > 0 ? 'var(--status-warning)' : 'var(--text-primary)',
+                  }}
+                >
+                  <OdometerValue value={expiringSoonCount} />
+                </dd>
+              </div>
+            </dl>
+          )}
+
           {loadingVaults && vaults.length === 0 ? (
-            <div className="space-y-3" aria-busy="true">
-              <Skeleton className="h-12 w-full" />
-              <Skeleton className="h-12 w-full" />
+            <div className="space-y-3 min-h-[112px]" aria-busy="true">
+              {showVaultsSkeleton && (
+                <>
+                  <Skeleton className="h-12 w-full" />
+                  <Skeleton className="h-12 w-full" />
+                </>
+              )}
             </div>
           ) : vaults.length === 0 ? (
             <div
@@ -566,111 +656,159 @@ export function DashboardPage({
             </div>
           ) : (
             <>
-              {/* Mobile stacked vault list: zero horizontal scrolling */}
+              {/* Mobile stacked vault list with native swipe-to-reveal actions */}
               <ul
-                className="md:hidden divide-y border radius-token"
+                className="md:hidden divide-y border radius-token overflow-hidden"
                 style={{
                   borderColor: 'var(--border-hairline)',
                   backgroundColor: 'var(--bg-surface)',
                 }}
               >
-                {vaults.map((vault) => (
-                  <li key={vault.vaultId} className="p-4 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <a
-                        href={`/v/${encodeURIComponent(vault.vaultId)}`}
-                        onClick={(e) => {
-                          if (!shouldInterceptLink(e)) return;
-                          e.preventDefault();
-                          onNavigate(`/v/${encodeURIComponent(vault.vaultId)}`);
-                        }}
-                        className="font-mono text-sm font-medium hover:underline truncate min-h-[44px] inline-flex items-center"
-                        style={{ color: 'var(--text-primary)' }}
-                      >
-                        {vault.vaultId}
-                      </a>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <Badge variant="default">
-                          {formatAccessModeLabel(vault.accessMode ?? 'guest')}
-                        </Badge>
-                        <Badge variant={vault.manifestReady ? 'accent' : 'warning'}>
-                          {vault.manifestReady ? 'Ready' : 'Incomplete'}
-                        </Badge>
-                      </div>
-                    </div>
-                    <div
-                      className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono-tabular"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      <span>{formatBytes(vault.totalBytes)}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>Created {formatDate(vault.createdAt)}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {isNeverExpire(vault.expiresAt) ? 'Never expires' : `Expires ${formatDate(vault.expiresAt)}`}
-                      </span>
-                    </div>
-                    <div
-                      className="flex items-center justify-end gap-1 pt-1 border-t"
-                      style={{ borderColor: 'var(--border-hairline)' }}
-                    >
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => openAccessModal(vault)}
-                        aria-label={`Access settings for vault ${vault.vaultId}`}
-                        className="min-w-[44px] min-h-[44px]"
-                      >
-                        <ShieldCheckIcon className="w-4 h-4" />
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => void handleCopyLink(vault.vaultId)}
-                        aria-label={`Copy link for vault ${vault.vaultId}`}
-                        className="min-w-[44px] min-h-[44px]"
-                      >
-                        {copiedId === vault.vaultId ? (
+                {vaults.map((vault, idx) => {
+                  const isCollapsing = collapsingVaultIds.has(vault.vaultId);
+                  const swipeActions: SwipeActionItem[] = [
+                    {
+                      id: 'copy',
+                      label: copiedId === vault.vaultId ? 'Copied' : 'Copy',
+                      ariaLabel: `Copy link for vault ${vault.vaultId}`,
+                      icon:
+                        copiedId === vault.vaultId ? (
                           <CheckIcon className="w-4 h-4" />
                         ) : (
                           <CopyIcon className="w-4 h-4" />
-                        )}
-                      </Button>
-                      <a
-                        href={`/v/${encodeURIComponent(vault.vaultId)}`}
-                        onClick={(e) => {
-                          if (!shouldInterceptLink(e)) return;
-                          e.preventDefault();
-                          onNavigate(`/v/${encodeURIComponent(vault.vaultId)}`);
-                        }}
-                        aria-label={`Open vault ${vault.vaultId}`}
-                        className={buttonVariants({
-                          variant: 'ghost',
-                          size: 'sm',
-                          className: 'min-w-[44px] min-h-[44px]',
-                        })}
-                      >
-                        <ExternalLinkIcon className="w-4 h-4" />
-                      </a>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setPendingDeleteId(vault.vaultId)}
-                        aria-label={`Delete vault ${vault.vaultId}`}
-                        className="min-w-[44px] min-h-[44px]"
-                        style={{ color: 'var(--status-danger)' }}
-                      >
-                        <TrashIcon className="w-4 h-4" />
-                      </Button>
-                    </div>
-                  </li>
-                ))}
+                        ),
+                      onClick: () => void handleCopyLink(vault.vaultId),
+                    },
+                    {
+                      id: 'logs',
+                      label: 'Logs',
+                      ariaLabel: `View logs for vault ${vault.vaultId}`,
+                      icon: <HistoryIcon className="w-4 h-4" />,
+                      onClick: () => onNavigate(`/v/${encodeURIComponent(vault.vaultId)}/logs`),
+                    },
+                    {
+                      id: 'delete',
+                      label: 'Delete',
+                      ariaLabel: `Delete vault ${vault.vaultId}`,
+                      icon: <TrashIcon className="w-4 h-4" />,
+                      tone: 'danger',
+                      onClick: () => setPendingDeleteId(vault.vaultId),
+                    },
+                  ];
+                  return (
+                    <li
+                      key={vault.vaultId}
+                      className={`delete-collapse-wrapper ${isCollapsing ? 'is-collapsing' : ''}`}
+                      style={{ borderColor: 'var(--border-hairline)' }}
+                    >
+                      <div>
+                        <SwipeActionRow actions={swipeActions} surface="surface" showHint={idx === 0}>
+                          <div className="p-4 pr-6 space-y-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <a
+                                href={`/v/${encodeURIComponent(vault.vaultId)}`}
+                                onClick={(e) => {
+                                  if (!shouldInterceptLink(e)) return;
+                                  e.preventDefault();
+                                  onNavigate(`/v/${encodeURIComponent(vault.vaultId)}`);
+                                }}
+                                className="font-mono text-sm font-medium hover:underline truncate min-h-[44px] inline-flex items-center"
+                                style={{ color: 'var(--text-primary)' }}
+                              >
+                                <TextDecode text={vault.vaultId} durationMs={320} />
+                              </a>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <Badge variant="default">
+                                  {formatAccessModeLabel(vault.accessMode ?? 'guest')}
+                                </Badge>
+                                <Badge variant={vault.manifestReady ? 'accent' : 'warning'}>
+                                  {vault.manifestReady ? 'Ready' : 'Incomplete'}
+                                </Badge>
+                              </div>
+                            </div>
+                            <div
+                              className="space-y-1 text-xs font-mono-tabular"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
+                              <div className="flex flex-wrap items-center gap-x-2">
+                                <span>{formatBytes(vault.totalBytes)}</span>
+                                <span aria-hidden="true">·</span>
+                                <span>Created {formatDate(vault.createdAt)}</span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2">
+                                <span style={{ color: 'var(--text-primary)' }}>
+                                  {isNeverExpire(vault.expiresAt)
+                                    ? 'Never expires'
+                                    : `Expires ${formatExactDateTime(vault.expiresAt)}`}
+                                </span>
+                              </div>
+                            </div>
+                            <div
+                              className="flex items-center justify-end gap-1 pt-1 border-t"
+                              style={{ borderColor: 'var(--border-hairline)' }}
+                            >
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => openAccessModal(vault)}
+                                aria-label={`Access settings for vault ${vault.vaultId}`}
+                                className="min-w-[44px] min-h-[44px]"
+                              >
+                                <ShieldCheckIcon className="w-4 h-4" />
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => void handleCopyLink(vault.vaultId)}
+                                aria-label={`Copy link for vault ${vault.vaultId}`}
+                                className="min-w-[44px] min-h-[44px]"
+                              >
+                                {copiedId === vault.vaultId ? (
+                                  <CheckIcon className="w-4 h-4 check-pop" />
+                                ) : (
+                                  <CopyIcon className="w-4 h-4" />
+                                )}
+                                <TextMorph text={copiedId === vault.vaultId ? 'Copied' : 'Copy'} />
+                              </Button>
+                              <a
+                                href={`/v/${encodeURIComponent(vault.vaultId)}`}
+                                onClick={(e) => {
+                                  if (!shouldInterceptLink(e)) return;
+                                  e.preventDefault();
+                                  onNavigate(`/v/${encodeURIComponent(vault.vaultId)}`);
+                                }}
+                                aria-label={`Open vault ${vault.vaultId}`}
+                                className={buttonVariants({
+                                  variant: 'ghost',
+                                  size: 'sm',
+                                  className: 'min-w-[44px] min-h-[44px]',
+                                })}
+                              >
+                                <ExternalLinkIcon className="w-4 h-4" />
+                              </a>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setPendingDeleteId(vault.vaultId)}
+                                aria-label={`Delete vault ${vault.vaultId}`}
+                                className="min-w-[44px] min-h-[44px]"
+                                style={{ color: 'var(--status-danger)' }}
+                              >
+                                <TrashIcon className="w-4 h-4" />
+                              </Button>
+                            </div>
+                          </div>
+                        </SwipeActionRow>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
 
-              {/* Desktop table */}
+              {/* Desktop table with exact expiry date & time */}
               <div
                 className="hidden md:block border radius-token overflow-x-auto"
                 style={{
@@ -704,7 +842,7 @@ export function DashboardPage({
                         Created
                       </th>
                       <th scope="col" className="py-3 px-4 font-medium">
-                        Expires
+                        Exact expiry
                       </th>
                       <th scope="col" className="py-3 px-4 font-medium text-right">
                         Actions
@@ -712,87 +850,15 @@ export function DashboardPage({
                     </tr>
                   </thead>
                   <tbody>
-                    {vaults.map((vault) => (
-                      <tr
-                        key={vault.vaultId}
-                        className="border-b last:border-b-0"
-                        style={{ borderColor: 'var(--border-hairline)' }}
-                      >
-                        <td className="py-3 px-4 font-mono whitespace-nowrap">
-                          <a
-                            href={`/v/${encodeURIComponent(vault.vaultId)}`}
-                            onClick={(e) => {
-                              if (!shouldInterceptLink(e)) return;
-                              e.preventDefault();
-                              onNavigate(`/v/${encodeURIComponent(vault.vaultId)}`);
-                            }}
-                            className="hover:underline inline-flex items-center gap-1.5 min-h-[44px]"
-                            style={{ color: 'var(--text-primary)' }}
-                          >
-                            <span>{vault.vaultId}</span>
-                          </a>
-                        </td>
-                        <td className="py-3 px-4 whitespace-nowrap">
-                          <Badge variant={vault.manifestReady ? 'accent' : 'warning'}>
-                            {vault.manifestReady ? 'Ready' : 'Incomplete'}
-                          </Badge>
-                        </td>
-                        <td className="py-3 px-4 whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => openAccessModal(vault)}
-                            className="inline-flex items-center gap-1.5 min-h-[44px] hover:underline cursor-pointer"
-                            aria-label={`Change access settings for vault ${vault.vaultId}`}
-                          >
-                            <Badge variant="default">
-                              {formatAccessModeLabel(vault.accessMode ?? 'guest')}
-                            </Badge>
-                          </button>
-                        </td>
-                        <td
-                          className="py-3 px-4 whitespace-nowrap font-mono tabular-nums"
-                          style={{ color: 'var(--text-secondary)' }}
+                    {vaults.map((vault) => {
+                      const isCollapsing = collapsingVaultIds.has(vault.vaultId);
+                      return (
+                        <tr
+                          key={vault.vaultId}
+                          className={`interactive-row border-b last:border-b-0 ${isCollapsing ? 'row-collapsing' : ''}`}
+                          style={{ borderColor: 'var(--border-hairline)' }}
                         >
-                          {formatBytes(vault.totalBytes)}
-                        </td>
-                        <td
-                          className="py-3 px-4 whitespace-nowrap tabular-nums"
-                          style={{ color: 'var(--text-secondary)' }}
-                        >
-                          {formatDate(vault.createdAt)}
-                        </td>
-                        <td
-                          className="py-3 px-4 whitespace-nowrap tabular-nums"
-                          style={{ color: 'var(--text-secondary)' }}
-                        >
-                          {formatDate(vault.expiresAt)}
-                        </td>
-                        <td className="py-3 px-4 whitespace-nowrap text-right">
-                          <div className="inline-flex items-center gap-1">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => openAccessModal(vault)}
-                              aria-label={`Access settings for vault ${vault.vaultId}`}
-                              className="min-w-[44px] min-h-[44px]"
-                            >
-                              <ShieldCheckIcon className="w-4 h-4" />
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => void handleCopyLink(vault.vaultId)}
-                              aria-label={`Copy link for vault ${vault.vaultId}`}
-                              className="min-w-[44px] min-h-[44px]"
-                            >
-                              {copiedId === vault.vaultId ? (
-                                <CheckIcon className="w-4 h-4" />
-                              ) : (
-                                <CopyIcon className="w-4 h-4" />
-                              )}
-                            </Button>
+                          <td className="py-3 px-4 font-mono whitespace-nowrap">
                             <a
                               href={`/v/${encodeURIComponent(vault.vaultId)}`}
                               onClick={(e) => {
@@ -800,35 +866,178 @@ export function DashboardPage({
                                 e.preventDefault();
                                 onNavigate(`/v/${encodeURIComponent(vault.vaultId)}`);
                               }}
-                              aria-label={`Open vault ${vault.vaultId}`}
-                              className={buttonVariants({
-                                variant: 'ghost',
-                                size: 'sm',
-                                className: 'min-w-[44px] min-h-[44px]',
-                              })}
+                              className="hover:underline inline-flex items-center gap-1.5 min-h-[44px]"
+                              style={{ color: 'var(--text-primary)' }}
                             >
-                              <ExternalLinkIcon className="w-4 h-4" />
+                              <TextDecode text={vault.vaultId} durationMs={320} />
                             </a>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => setPendingDeleteId(vault.vaultId)}
-                              aria-label={`Delete vault ${vault.vaultId}`}
-                              className="min-w-[44px] min-h-[44px]"
-                              style={{ color: 'var(--status-danger)' }}
-                            >
-                              <TrashIcon className="w-4 h-4" />
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <Badge variant={vault.manifestReady ? 'accent' : 'warning'}>
+                              {vault.manifestReady ? 'Ready' : 'Incomplete'}
+                            </Badge>
+                          </td>
+                          <td
+                            className="py-3 px-4 whitespace-nowrap font-mono tabular-nums"
+                            style={{ color: 'var(--text-secondary)' }}
+                          >
+                            {formatBytes(vault.totalBytes)}
+                          </td>
+                          <td
+                            className="py-3 px-4 whitespace-nowrap tabular-nums"
+                            style={{ color: 'var(--text-secondary)' }}
+                          >
+                            {formatDate(vault.createdAt)}
+                          </td>
+                          <td
+                            className="py-3 px-4 whitespace-nowrap font-mono-tabular text-xs"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            {formatExactDateTime(vault.expiresAt)}
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap text-right">
+                            <div className="inline-flex items-center gap-1">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => void handleCopyLink(vault.vaultId)}
+                                aria-label={`Copy link for vault ${vault.vaultId}`}
+                                className="min-w-[44px] min-h-[44px]"
+                              >
+                                {copiedId === vault.vaultId ? (
+                                  <CheckIcon className="w-4 h-4 check-pop" />
+                                ) : (
+                                  <CopyIcon className="w-4 h-4" />
+                                )}
+                              </Button>
+                              <a
+                                href={`/v/${encodeURIComponent(vault.vaultId)}/logs`}
+                                onClick={(e) => {
+                                  if (!shouldInterceptLink(e)) return;
+                                  e.preventDefault();
+                                  onNavigate(`/v/${encodeURIComponent(vault.vaultId)}/logs`);
+                                }}
+                                aria-label={`View activity logs for vault ${vault.vaultId}`}
+                                title="Vault logs"
+                                className={buttonVariants({
+                                  variant: 'ghost',
+                                  size: 'sm',
+                                  className: 'min-w-[44px] min-h-[44px]',
+                                })}
+                              >
+                                <HistoryIcon className="w-4 h-4" />
+                              </a>
+                              <a
+                                href={`/v/${encodeURIComponent(vault.vaultId)}`}
+                                onClick={(e) => {
+                                  if (!shouldInterceptLink(e)) return;
+                                  e.preventDefault();
+                                  onNavigate(`/v/${encodeURIComponent(vault.vaultId)}`);
+                                }}
+                                aria-label={`Open vault ${vault.vaultId}`}
+                                className={buttonVariants({
+                                  variant: 'ghost',
+                                  size: 'sm',
+                                  className: 'min-w-[44px] min-h-[44px]',
+                                })}
+                              >
+                                <ExternalLinkIcon className="w-4 h-4" />
+                              </a>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setPendingDeleteId(vault.vaultId)}
+                                aria-label={`Delete vault ${vault.vaultId}`}
+                                className="min-w-[44px] min-h-[44px]"
+                                style={{ color: 'var(--status-danger)' }}
+                              >
+                                <TrashIcon className="w-4 h-4" />
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             </>
           )}
+
+          {/* Condensed Recent Activity Log on /dashboard */}
+          <div
+            className="border-t pt-8 mt-8 space-y-4"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-1">
+                <h2 className="text-base font-semibold flex items-center gap-2">
+                  <ActivityIcon className="w-4 h-4" />
+                  <span>Recent activity</span>
+                </h2>
+                <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  Opaque events stored locally in this browser (no passphrases, keys, or filenames).
+                </p>
+              </div>
+              <a
+                href="/dashboard/logs"
+                onClick={(e) => {
+                  if (!shouldInterceptLink(e)) return;
+                  e.preventDefault();
+                  onNavigate('/dashboard/logs');
+                }}
+                className={buttonVariants({ variant: 'outline', size: 'sm' })}
+              >
+                <span>View all logs</span>
+                <ArrowRightIcon className="w-3.5 h-3.5" />
+              </a>
+            </div>
+
+            {recentLogs.length === 0 ? (
+              <p className="text-xs py-3" style={{ color: 'var(--text-muted)' }}>
+                No activity recorded in this browser yet.
+              </p>
+            ) : (
+              <ol
+                className="divide-y border radius-token"
+                style={{
+                  borderColor: 'var(--border-hairline)',
+                  backgroundColor: 'var(--bg-surface)',
+                }}
+              >
+                {recentLogs.map((entry) => (
+                  <li
+                    key={entry.id}
+                    className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    style={{ borderColor: 'var(--border-hairline)' }}
+                  >
+                    <div className="min-w-0 flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-sm">
+                        {ACCOUNT_ACTIVITY_LABELS[entry.action]}
+                      </span>
+                      {entry.vaultId && (
+                        <span className="font-mono-tabular" style={{ color: 'var(--text-secondary)' }}>
+                          {entry.vaultId}
+                        </span>
+                      )}
+                      {entry.detail && (
+                        <span style={{ color: 'var(--text-muted)' }}>{entry.detail}</span>
+                      )}
+                    </div>
+                    <time
+                      dateTime={entry.at}
+                      className="font-mono-tabular whitespace-nowrap"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {formatExactDateTime(entry.at)}
+                    </time>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
 
           {(providerConfig.passkeysEnabled && providerConfig.webAuthnSupported) ||
           passkeys.length > 0 ? (

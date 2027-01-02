@@ -400,6 +400,279 @@
   }
 }
 
+/* Delete row collapse / wipe animation */
+.delete-collapse-wrapper {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: translateX(0);
+  transition:
+    grid-template-rows 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease-out,
+    transform 240ms cubic-bezier(0.32, 0, 0.67, 0);
+}
+
+.delete-collapse-wrapper > * {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.delete-collapse-wrapper.is-collapsing {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translateX(-18px);
+  pointer-events: none;
+}
+
+.row-collapsing {
+  opacity: 0 !important;
+  transform: translateX(-18px) scaleY(0.92);
+  pointer-events: none;
+  transition:
+    opacity 200ms ease-out,
+    transform 240ms cubic-bezier(0.32, 0, 0.67, 0);
+}
+
+/* Smart loading skeleton cross-fade */
+.skeleton-exit {
+  opacity: 0;
+  transition: opacity 200ms ease-out;
+}
+
+.content-reveal {
+  animation: contentRevealFade 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes contentRevealFade {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Native CSS Scroll Snap Swipe-to-Reveal (Mobile) */
+.swipe-reveal {
+  position: relative;
+  display: grid;
+  grid-template-columns: 100% max-content;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  overscroll-behavior: auto;
+  overscroll-behavior: chain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.swipe-reveal::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .swipe-reveal {
+    scroll-behavior: smooth;
+  }
+}
+
+.swipe-reveal-content {
+  position: relative;
+  scroll-snap-align: start;
+  scroll-initial-target: nearest;
+  background-color: var(--bg-canvas);
+}
+
+.swipe-reveal-content--surface {
+  background-color: var(--bg-surface);
+}
+
+.swipe-reveal-panel {
+  scroll-snap-align: end;
+  display: flex;
+  align-items: stretch;
+}
+
+/* Subtle right-edge peek cue indicating swipe actions on mobile */
+.swipe-edge-cue {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 28px;
+  border-radius: 999px;
+  background-color: var(--border-hairline);
+  opacity: 0.9;
+  pointer-events: none;
+  transition: opacity 180ms ease-out, background-color 180ms ease-out;
+}
+
+.swipe-hint-nudge .swipe-reveal-content {
+  animation: swipePeekNudge 1.1s cubic-bezier(0.22, 1, 0.36, 1) 0.45s 1 both;
+}
+
+@keyframes swipePeekNudge {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  35% {
+    transform: translateX(-22px);
+  }
+  65% {
+    transform: translateX(-6px);
+  }
+}
+
+/* Toast notifications (Top Layer / Popover + fallback) */
+.toast-region {
+  position: fixed;
+  right: max(1rem, env(safe-area-inset-right));
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: min(26rem, calc(100vw - 2rem));
+  pointer-events: none;
+}
+
+.toast-item {
+  pointer-events: auto;
+  animation: toastSlideUp 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  box-shadow: 0 8px 24px oklch(0.08 0.01 260 / 0.24);
+}
+
+.toast-item[data-closing="true"] {
+  opacity: 0;
+  transform: translateY(8px) scale(0.98);
+  transition: opacity 180ms ease-out, transform 180ms ease-out;
+}
+
+@keyframes toastSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Typography micro-animations: Odometer & Text Morph */
+.odometer-root {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.odometer-slot {
+  display: inline-block;
+  height: 1.2em;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
+.odometer-strip {
+  display: flex;
+  flex-direction: column;
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.odometer-digit {
+  display: block;
+  height: 1.2em;
+  line-height: 1.2em;
+  text-align: center;
+}
+
+.text-morph {
+  display: inline-block;
+  animation: textMorphIn 210ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes textMorphIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+    filter: blur(1.5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+/* Refined tactile micro-interactions */
+.interactive-row {
+  transition:
+    background-color 140ms ease-out,
+    border-color 140ms ease-out,
+    transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.interactive-row:hover {
+  background-color: var(--bg-surface);
+}
+
+.interactive-card {
+  transition:
+    border-color 160ms ease-out,
+    background-color 160ms ease-out,
+    transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.interactive-card:hover {
+  border-color: var(--text-muted);
+  transform: translateY(-1px);
+}
+
+.interactive-card:active {
+  transform: translateY(0) scale(0.992);
+}
+
+/* Landing-page cursor follower (desktop fine pointer only) */
+.cursor-follower {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 112px;
+  height: 112px;
+  border-radius: 9999px;
+  background-color: oklch(0.96 0.004 255 / 0.92);
+  mix-blend-mode: difference;
+  pointer-events: none;
+  z-index: 40;
+  opacity: 0;
+  will-change: transform, opacity;
+  transition: opacity 220ms ease-out;
+}
+
+.cursor-follower.is-visible {
+  opacity: 0.18;
+}
+
+.cursor-follower.is-hovering {
+  opacity: 0.28;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .cursor-follower {
+    display: none !important;
+  }
+}
+
+@media (min-width: 768px) {
+  .swipe-edge-cue {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .btn-transition,
   .modal-backdrop,
@@ -415,9 +688,23 @@
   .check-pop,
   .hold-shaking,
   .strength-segment,
-  .nav-link-active::after {
+  .nav-link-active::after,
+  .delete-collapse-wrapper,
+  .row-collapsing,
+  .content-reveal,
+  .skeleton-exit,
+  .swipe-hint-nudge .swipe-reveal-content,
+  .toast-item,
+  .odometer-strip,
+  .text-morph,
+  .interactive-row,
+  .interactive-card {
     animation: none !important;
     transition: none !important;
+  }
+
+  .cursor-follower {
+    display: none !important;
   }
 
   .skeleton-shimmer::after,

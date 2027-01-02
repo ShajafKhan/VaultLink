@@ -51,8 +51,9 @@ export const FAQ_ITEMS: readonly FaqItem[] = [
 export type AppRoute =
   | { page: 'home' }
   | { page: 'new' }
-  | { page: 'vault'; vaultId: string }
+  | { page: 'vault'; vaultId: string; subView?: 'logs' }
   | { page: 'dashboard' }
+  | { page: 'dashboard-logs' }
   | { page: 'login' }
   | { page: 'signup' }
   | { page: 'forgot-password' }
@@ -82,6 +83,7 @@ export const STATIC_ROUTE_SLUGS = new Set([
   '/',
   '/new',
   '/dashboard',
+  '/dashboard/logs',
   '/login',
   '/signup',
   '/forgot-password',
@@ -109,6 +111,7 @@ export function matchRoute(pathname: string): AppRoute {
   if (normalized === '/') return { page: 'home' };
   if (normalized === '/new') return { page: 'new' };
   if (normalized === '/dashboard') return { page: 'dashboard' };
+  if (normalized === '/dashboard/logs') return { page: 'dashboard-logs' };
   if (normalized === '/login') return { page: 'login' };
   if (normalized === '/signup') return { page: 'signup' };
   if (normalized === '/forgot-password') return { page: 'forgot-password' };
@@ -116,6 +119,14 @@ export function matchRoute(pathname: string): AppRoute {
   if (normalized === '/status') return { page: 'status' };
   if (normalized === '/privacy') return { page: 'privacy' };
   if (normalized === '/terms') return { page: 'terms' };
+  const vaultLogsMatch = normalized.match(/^\/v\/([^/]+)\/logs$/i);
+  if (vaultLogsMatch) {
+    try {
+      return { page: 'vault', vaultId: decodeURIComponent(vaultLogsMatch[1]), subView: 'logs' };
+    } catch {
+      return { page: 'notfound' };
+    }
+  }
   const vaultMatch = normalized.match(/^\/v\/([^/]+)$/);
   if (vaultMatch) {
     try {
@@ -215,6 +226,20 @@ export function getRouteMeta(route: AppRoute): RouteMeta {
         breadcrumbs: [
           { label: 'Home', href: '/' },
           { label: 'Dashboard', href: '/dashboard' },
+        ],
+      };
+    case 'dashboard-logs':
+      return {
+        title: 'Account Activity Logs | VaultLink',
+        description:
+          'Review opaque local browser activity events for your VaultLink account and vaults.',
+        robots: 'noindex, follow',
+        canonicalPath: '/dashboard/logs',
+        ogPath: '/dashboard/logs',
+        breadcrumbs: [
+          { label: 'Home', href: '/' },
+          { label: 'Dashboard', href: '/dashboard' },
+          { label: 'Activity Logs', href: '/dashboard/logs' },
         ],
       };
     case 'login':

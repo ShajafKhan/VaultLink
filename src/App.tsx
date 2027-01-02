@@ -1,11 +1,14 @@
-import { lazy, type ReactNode, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, type ReactNode, type RefObject, Suspense, useCallback, useEffect, useState } from 'react';
+import { ThemeAnimationType, useModeAnimation } from 'react-theme-switch-animation';
 import { getAuthSession } from './api/client';
 import { shouldInterceptLink } from './components/Breadcrumb';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FeedbackModal } from './components/FeedbackModal';
 import { MoonIcon, SunIcon } from './components/Icons';
+import { CursorFollower } from './components/ui/cursor-follower';
 import { ElasticScrollWrapper } from './components/ui/elastic-scroll-wrapper';
 import { Skeleton } from './components/ui/skeleton';
+import { logAccountEvent } from './lib/activityLog';
 import { HomePage } from './pages/HomePage';
 import type { AuthProvider, AuthUser } from './shared/schemas';
 import {
@@ -23,6 +26,8 @@ const loadCreateVaultPage = () =>
   import('./pages/CreateVaultPage').then((m) => ({ default: m.CreateVaultPage }));
 const loadDashboardPage = () =>
   import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }));
+const loadAccountLogsPage = () =>
+  import('./pages/AccountLogsPage').then((m) => ({ default: m.AccountLogsPage }));
 const loadLoginPage = () =>
   import('./pages/AuthPages').then((m) => ({ default: m.LoginPage }));
 const loadSignupPage = () =>
@@ -44,6 +49,7 @@ const loadVaultPage = () =>
 
 const CreateVaultPage = lazy(loadCreateVaultPage);
 const DashboardPage = lazy(loadDashboardPage);
+const AccountLogsPage = lazy(loadAccountLogsPage);
 const LoginPage = lazy(loadLoginPage);
 const SignupPage = lazy(loadSignupPage);
 const ForgotPasswordPage = lazy(loadForgotPasswordPage);
@@ -61,6 +67,8 @@ export function preloadRouteChunk(pathname: string): Promise<unknown> {
       return loadCreateVaultPage();
     case 'dashboard':
       return loadDashboardPage();
+    case 'dashboard-logs':
+      return loadAccountLogsPage();
     case 'login':
       return loadLoginPage();
     case 'signup':
@@ -182,6 +190,7 @@ export interface AppShellProps {
   route: AppRoute;
   theme: Theme;
   isSignedIn?: boolean;
+  themeToggleRef?: RefObject<HTMLButtonElement | null>;
   onNavigate: (path: string, options?: NavigateOptions) => void;
   onToggleTheme: () => void;
   children: ReactNode;
@@ -191,6 +200,7 @@ export function AppShell({
   route,
   theme,
   isSignedIn = false,
+  themeToggleRef,
   onNavigate,
   onToggleTheme,
   children,
@@ -199,6 +209,7 @@ export function AppShell({
 
   return (
     <ErrorBoundary>
+      {route.page === 'home' && <CursorFollower />}
       <div
         className="min-h-screen flex flex-col overflow-x-clip"
         style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
@@ -259,18 +270,27 @@ export function AppShell({
                   onNavigate(isSignedIn ? '/dashboard' : '/login');
                 }}
                 aria-current={
-                  route.page === 'dashboard' || route.page === 'login' || route.page === 'signup'
+                  route.page === 'dashboard' ||
+                  route.page === 'dashboard-logs' ||
+                  route.page === 'login' ||
+                  route.page === 'signup'
                     ? 'page'
                     : undefined
                 }
                 className={`btn-transition whitespace-nowrap shrink-0 min-h-[44px] inline-flex items-center ${
-                  route.page === 'dashboard' || route.page === 'login' || route.page === 'signup'
+                  route.page === 'dashboard' ||
+                  route.page === 'dashboard-logs' ||
+                  route.page === 'login' ||
+                  route.page === 'signup'
                     ? 'nav-link-active font-medium'
                     : 'hover:underline'
                 }`}
                 style={{
                   color:
-                    route.page === 'dashboard' || route.page === 'login' || route.page === 'signup'
+                    route.page === 'dashboard' ||
+                    route.page === 'dashboard-logs' ||
+                    route.page === 'login' ||
+                    route.page === 'signup'
                       ? 'var(--text-primary)'
                       : 'var(--text-secondary)',
                 }}
@@ -281,6 +301,7 @@ export function AppShell({
 
             <div className="flex items-center shrink-0">
               <button
+                ref={themeToggleRef}
                 type="button"
                 onClick={onToggleTheme}
                 aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
@@ -489,7 +510,12 @@ export function App({ initialPath }: AppProps = {}) {
 
   const handleAuthChange = useCallback(
     (nextUser: AuthUser | null, nextProviders?: AuthProvider[]) => {
-      setUser(nextUser);
+      setUser((prev) => {
+        if (nextUser && prev?.id !== nextUser.id) {
+          logAccountEvent({ action: 'account_login', userId: nextUser.id });
+        }
+        return nextUser;
+      });
       if (!nextUser) {
         setAuthProviders([]);
       } else if (nextProviders) {
@@ -499,10 +525,21 @@ export function App({ initialPath }: AppProps = {}) {
     []
   );
 
+  const { ref: themeToggleRef, toggleSwitchTheme } = useModeAnimation({
+    animationType: ThemeAnimationType.BLUR_CIRCLE,
+    duration: 750,
+    easing: 'ease-in-out',
+    globalClassName: 'dark',
+    isDarkMode: theme === 'dark',
+    onDarkModeChange: (isDark) => {
+      const next: Theme = isDark ? 'dark' : 'light';
+      setTheme(next);
+      applyTheme(next);
+    },
+  });
+
   function toggleTheme() {
-    const next: Theme = theme === 'dark' ? 'light' : 'dark';
-    setTheme(next);
-    applyTheme(next);
+    void toggleSwitchTheme();
   }
 
   const suspenseFallback =
@@ -573,6 +610,7 @@ export function App({ initialPath }: AppProps = {}) {
       route={route}
       theme={theme}
       isSignedIn={user !== null}
+      themeToggleRef={themeToggleRef}
       onNavigate={navigate}
       onToggleTheme={toggleTheme}
     >
@@ -583,13 +621,26 @@ export function App({ initialPath }: AppProps = {}) {
           {route.page === 'new' && (
             <CreateVaultPage isSignedIn={user !== null} onNavigate={navigate} />
           )}
-          {route.page === 'vault' && <VaultPage vaultId={route.vaultId} onNavigate={navigate} />}
+          {route.page === 'vault' && (
+            <VaultPage
+              vaultId={route.vaultId}
+              initialSubView={route.subView ?? 'files'}
+              onNavigate={navigate}
+            />
+          )}
           {route.page === 'dashboard' && (
             <DashboardPage
               user={user}
               providers={authProviders}
               authChecked={authChecked}
               onAuthChange={handleAuthChange}
+              onNavigate={navigate}
+            />
+          )}
+          {route.page === 'dashboard-logs' && (
+            <AccountLogsPage
+              user={user}
+              authChecked={authChecked}
               onNavigate={navigate}
             />
           )}

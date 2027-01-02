@@ -89,6 +89,7 @@ const ROUTES = [
   { path: '/', outFile: 'index.html' },
   { path: '/new', outFile: 'new.html' },
   { path: '/dashboard', outFile: 'dashboard.html' },
+  { path: '/dashboard/logs', outFile: 'dashboard/logs.html' },
   { path: '/login', outFile: 'login.html' },
   { path: '/signup', outFile: 'signup.html' },
   { path: '/forgot-password', outFile: 'forgot-password.html' },

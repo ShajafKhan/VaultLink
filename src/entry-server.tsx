@@ -1,5 +1,6 @@
 import { renderToString } from 'react-dom/server';
 import { AppShell } from './App';
+import { AccountLogsPage } from './pages/AccountLogsPage';
 import { LoginPage, SignupPage, ForgotPasswordPage } from './pages/AuthPages';
 import { CreateVaultPage } from './pages/CreateVaultPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -47,6 +48,9 @@ export function renderRoute(pathname: string): PrerenderResult {
       break;
     case 'dashboard':
       pageNode = <DashboardPage onNavigate={noop} />;
+      break;
+    case 'dashboard-logs':
+      pageNode = <AccountLogsPage onNavigate={noop} />;
       break;
     case 'login':
       pageNode = <LoginPage onNavigate={noop} />;

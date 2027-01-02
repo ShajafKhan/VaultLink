@@ -30,10 +30,16 @@ describe('SEO routing and structured data', () => {
     expect(matchRoute('/privacy')).toEqual({ page: 'privacy' });
     expect(matchRoute('/terms')).toEqual({ page: 'terms' });
     expect(matchRoute('/dashboard')).toEqual({ page: 'dashboard' });
+    expect(matchRoute('/dashboard/logs')).toEqual({ page: 'dashboard-logs' });
     expect(matchRoute('/login')).toEqual({ page: 'login' });
     expect(matchRoute('/signup')).toEqual({ page: 'signup' });
     expect(matchRoute('/forgot-password')).toEqual({ page: 'forgot-password' });
     expect(matchRoute('/v/team-docs')).toEqual({ page: 'vault', vaultId: 'team-docs' });
+    expect(matchRoute('/v/team-docs/logs')).toEqual({
+      page: 'vault',
+      vaultId: 'team-docs',
+      subView: 'logs',
+    });
     expect(matchRoute('/does-not-exist')).toEqual({ page: 'notfound' });
   });
 

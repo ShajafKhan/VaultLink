@@ -369,7 +369,14 @@ export function getPreviewKind(mimeType: string, filename: string): PreviewKind 
   if (
     lower.startsWith('text/') ||
     lower === 'application/json' ||
-    ['txt', 'md', 'markdown', 'csv', 'log', 'json'].includes(ext)
+    lower === 'application/xml' ||
+    lower === 'application/javascript' ||
+    [
+      'txt', 'md', 'markdown', 'csv', 'tsv', 'log', 'json', 'xml', 'yaml', 'yml',
+      'toml', 'ini', 'env', 'conf', 'cfg', 'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx',
+      'css', 'scss', 'html', 'htm', 'py', 'go', 'rs', 'java', 'c', 'cpp', 'h',
+      'rb', 'php', 'sql', 'sh', 'bash', 'zsh', 'dockerfile', 'gitignore',
+    ].includes(ext)
   ) {
     return 'text';
   }

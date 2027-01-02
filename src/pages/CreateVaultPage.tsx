@@ -62,6 +62,8 @@ import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { ProgressButton } from '../components/ui/progress-button';
+import { logAccountEvent } from '../lib/activityLog';
+import { createVaultActivityEntry } from '../lib/vaultFs';
 import { getRouteMeta } from '../shared/seo';
 
 interface CreateVaultPageProps {
@@ -458,6 +460,13 @@ export function CreateVaultPage({ isSignedIn = false, onNavigate }: CreateVaultP
         vaultName: cleanVaultName,
         ...(hasNote ? { note: pastedText } : {}),
         files: committedEntries,
+        activityLog: [
+          createVaultActivityEntry(
+            'vault_created',
+            cleanVaultName,
+            `${committedEntries.length} file${committedEntries.length === 1 ? '' : 's'}`
+          ),
+        ],
       };
       const finalEncrypted = await encryptManifest(encryptionKey, finalManifest);
       const committed = await commitManifest(created.vaultId, editTokenHex, {
@@ -466,6 +475,11 @@ export function CreateVaultPage({ isSignedIn = false, onNavigate }: CreateVaultP
         committedFileIds,
       });
       await uploadEncryptedBlob(committed.manifestUploadUrl, finalEncrypted.ciphertext);
+
+      logAccountEvent({
+        action: 'vault_created',
+        vaultId: created.vaultId,
+      });
 
       setProgressPct(100);
       setProgressDone(true);

@@ -71,38 +71,41 @@ All colors are authored in `oklch()` for perceptual uniformity and WCAG AA contr
 
 ## 4. Core Screens & User Flows
 
-### Screen 1: Home / Create Vault (`/`)
-- **Structure:** Clean single-column left-aligned layout (`max-width: 720px`) separated by hairline dividers rather than boxed cards. No filler sections, no eyebrow pill badges, no emojis.
-- **Header:** Minimal top bar with wordmark, optional `Sign in with Google` / `Dashboard` link, and theme toggle.
-- **Dropzone:** High-affordance file drop region with explicit keyboard trigger (`44x44px` minimum targets), per-file 50 MB validation, and live tabular byte counter against the 250 MB cap.
-- **Passphrase Input:** Single passphrase field (`autocomplete="new-password"`) enforcing the 8-character minimum rule, visibility toggle, one-click strong passphrase generator, and plain-language warning that lost passphrases cannot be recovered.
-- **Expiration Selector:** Required segmented control for TTL: `24 hours`, `7 days`, `30 days` (default), `90 days`, `360 days`.
-- **Verification & Action:** Cloudflare Turnstile widget + `Encrypt & Create Vault` button (locked while in flight) with live `aria-live="polite"` status updates ("Encrypting locally..." then "Uploading...").
+### Screen 1: Home (`/`) & Create Vault (`/new`)
+- **Structure:** `/` is a clean editorial landing page with an asymmetric hero, quick vault lookup form, security specs ledger, FAQ, and creator provenance. `/new` hosts the focused vault creation flow separated by hairline dividers rather than boxed cards.
+- **Header:** Minimal top bar with wordmark, `New Vault`, `Dashboard` / `Sign up / Log in` link, and Blur Circle theme toggle (`750ms ease-in-out`).
+- **Dropzone (`/new`):** High-affordance file drop region with explicit keyboard trigger (`44x44px` minimum targets), per-file 50 MB validation, and live tabular byte counter against the 250 MB cap.
+- **Passphrase Input (`/new`):** Single passphrase field (`autocomplete="new-password"`) enforcing the 8-character minimum rule, visibility toggle, one-click strong passphrase generator, and plain-language warning that lost passphrases cannot be recovered.
+- **Expiration Selector (`/new`):** Required segmented control for TTL: `24 hours`, `7 days`, `30 days` (default), `90 days`, `360 days`.
+- **Verification & Action (`/new`):** Cloudflare Turnstile widget + `Encrypt & Create Vault` button (locked while in flight) with live `aria-live="polite"` status updates ("Encrypting locally..." then "Uploading...").
 
 ### Screen 2: Vault Created Confirmation Modal
 - Focus-trapped modal (`Escape` closes, restores focus, `overscroll-behavior: contain`).
-- Displays the shareable URL in `IBM Plex Mono` with a one-click Copy button, a crisp SVG QR code, expiration date, and an `Open Vault` action.
+- Displays the shareable URL in `IBM Plex Mono` with a one-click Copy button (Text Morph confirmation), crisp SVG QR code, Text Decode vault ID, expiration date, receipt/reminder downloads, and an `Open Vault` action.
 
 ### Screen 3: Vault Decryption Gate (`/v/:vaultId`)
-- Focused, calm prompt displaying the vault ID in monospace, Cloudflare Turnstile check, a single passphrase input (`autocomplete="current-password"`), and a `Decrypt Vault` button.
+- Focused, calm prompt displaying the vault ID in monospace (with subtle Text Decode reveal), live `DD:HH:MM:SS` expiry countdown odometer, Cloudflare Turnstile check, a single passphrase input (`autocomplete="current-password"`), and a `Decrypt Vault` button.
 - Plain-language inline error distinguishing "Incorrect passphrase" (canary failure) from "Unable to load vault data" (network/corruption), without wiping the input field.
 - Subtle footer link for `Report vault` (opens focus-trapped Report modal).
 
-### Screen 4: Decrypted Vault Workspace (`/v/:vaultId`)
-- **Top Bar:** Editable vault title, tabular storage meter, expiration badge, `Add Files` button, `Share` button, and prominent `Lock Vault` button. Respects `env(safe-area-inset-*)` on mobile.
-- **Filter & Sort Bar:** Search input and sort selector synced to URL query parameters (`?q=...&sort=...`).
-- **File List:** Clean tabular rows separated by `1px solid var(--border-hairline)`. Shows decrypted filename, MIME label, tabular file size, date, and row actions (`Preview`, `Download`, `Rename`, `Replace`, `Delete`).
+### Screen 4: Decrypted Vault Workspace (`/v/:vaultId` & `/v/:vaultId/logs`)
+- **Top Bar:** Editable vault title, odometer storage meter and file count, live `DD:HH:MM:SS` expiry countdown odometer with exact expiry timestamp, `Add Files`, `New File` (GitHub-style single input where `/` creates nested folders), `New Folder`, `Download All`, `Logs`, `Share`, and `Lock Vault` buttons. Respects `env(safe-area-inset-*)` on mobile.
+- **Tabs & Breadcrumbs:** `Files` and `Recently Deleted` (30-day soft-delete retention with immediate Undo toast, restore, and permanent purge) tabs, plus clickable folder breadcrumbs synced to `?folder=...`.
+- **Filter & Sort Bar:** Search input and sort selector synced to URL query parameters (`?q=...&sort=...&view=...`).
+- **File List & Mobile Gestures:** Subfolders and files render cleanly in Folder Grid or List view with `Preview`, `Download`, `Move`, `Rename`, `Replace`, and soft `Delete` (smooth collapse wipe animation). Mobile rows expose native CSS Scroll Snap swipe-to-reveal actions with a subtle edge peek indicator.
 - **Conflict Banner:** If a `409 Conflict` occurs during modification, displays a non-destructive inline banner prompting the user to reload the latest file list.
-- **Inline Preview Modal:** Renders decrypted images, PDFs, text/markdown, and audio/video with explicit `aspect-ratio` to prevent CLS. Closing immediately calls `URL.revokeObjectURL()`.
+- **Inline Preview Modal:** Renders decrypted images (with zoom toggle), PDFs, rendered/raw Markdown, CSV tables, code/text (with copy button), and audio/video with keyboard prev/next navigation and NN/g 300ms delayed skeletons. Closing immediately calls `URL.revokeObjectURL()`.
+- **Encrypted Activity Logs (`/v/:vaultId/logs`):** Dedicated full-page view of encrypted in-manifest events (unlock, uploads, creates, moves, renames, deletes, restores, purges) with search, filters, and JSON export.
 
-### Screen 5: Optional Dashboard (`/dashboard`) & Auth Pages (`/login`, `/signup`, `/forgot-password`)
+### Screen 5: Optional Dashboard (`/dashboard`) & Account Logs (`/dashboard/logs`)
 - Accessible when signed in via any linked provider (Google, GitHub, Email magic link, or Passkey).
-- Clean tabular list of vaults created while signed in or linked later: Vault ID (monospace), direct link, tabular encrypted size, expiration date, and `Delete Vault` action.
+- Shows rolling odometer summary stats, vault list (mobile swipe-to-reveal + desktop table) with exact expiry date and time timestamps, condensed recent-activity preview, and `View all logs` link to `/dashboard/logs` (opaque local browser metadata only).
 - Clear note: "VaultLink does not store your passphrases or filenames."
 
 ---
 
 ## 5. Motion, Ergonomics & Accessibility
-- **GPU-Only Transitions:** Animate only `transform` and `opacity` (150ms to 200ms ease-out). Honor `@media (prefers-reduced-motion: reduce)`.
+- **GPU-Only Transitions:** Animate `transform`, `opacity`, and `clip-path`. Honor `@media (prefers-reduced-motion: reduce)`. Include Blur Circle theme toggle (`react-theme-switch-animation`, `750ms ease-in-out`), subtle landing-page-only cursor follower (hidden on touch devices), rolling odometer digits, Text Morph labels, Text Decode IDs, and delete-row collapse animations.
+- **Smart Loading Threshold:** Suppress skeletons for loads under `300ms` (NN/g rule) and cross-fade resolved content in smoothly.
 - **Touch & Keyboard:** Minimum `44x44px` hit areas, visible `:focus-visible` outline rings, skip-to-content link, and full keyboard navigation.
-- **Complete States:** Geometry-matched skeleton loaders while fetching `manifest.enc`, intentional empty states with direct next action, React Error Boundary fallback, and custom branded `404` page.
+- **Complete States:** Geometry-matched skeleton loaders, intentional empty states with direct next action, accessible Undo toast notifications (pause on hover/focus), React Error Boundary fallback, and custom branded `404` page.
