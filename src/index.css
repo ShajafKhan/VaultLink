@@ -94,6 +94,27 @@
     outline: 2px solid var(--accent-primary);
     outline-offset: 2px;
   }
+
+  button,
+  a,
+  summary,
+  [role="tab"],
+  [role="radio"] {
+    touch-action: manipulation;
+  }
+
+  button,
+  summary,
+  [role="tab"],
+  header a,
+  nav a {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+}
+
+::view-transition {
+  pointer-events: none;
 }
 
 .tabular-nums {
@@ -641,24 +662,30 @@
   position: fixed;
   top: 0;
   left: 0;
-  width: 112px;
-  height: 112px;
+  width: 180px;
+  height: 180px;
   border-radius: 9999px;
-  background-color: oklch(0.96 0.004 255 / 0.92);
-  mix-blend-mode: difference;
+  background-color: oklch(0.95 0.008 255 / 0.85);
+  filter: blur(42px);
+  mix-blend-mode: screen;
   pointer-events: none;
   z-index: 40;
   opacity: 0;
   will-change: transform, opacity;
-  transition: opacity 220ms ease-out;
+  transition: opacity 260ms ease-out;
+}
+
+:root[data-theme="light"] .cursor-follower {
+  background-color: oklch(0.24 0.015 260 / 0.35);
+  mix-blend-mode: multiply;
 }
 
 .cursor-follower.is-visible {
-  opacity: 0.18;
+  opacity: 0.16;
 }
 
 .cursor-follower.is-hovering {
-  opacity: 0.28;
+  opacity: 0.24;
 }
 
 @media (hover: none), (pointer: coarse) {

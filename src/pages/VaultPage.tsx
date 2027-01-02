@@ -1727,7 +1727,7 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
   // Screen 4: Decrypted Vault Workspace
   return (
     <div
-      className="relative space-y-6 content-reveal"
+      className="relative space-y-8 content-reveal"
       onDragEnter={(e) => {
         e.preventDefault();
         workspaceDragDepthRef.current += 1;
@@ -1778,8 +1778,8 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
       />
 
       {/* Workspace Header */}
-      <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-        <div className="space-y-2 min-w-0">
+      <section className="space-y-5">
+        <div className="space-y-2.5 min-w-0">
           {editingTitle ? (
             <div className="flex flex-wrap items-center gap-2">
               <input
@@ -1792,7 +1792,7 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
                   if (e.key === 'Escape') setEditingTitle(false);
                 }}
                 autoFocus
-                className="text-2xl font-semibold px-2.5 py-1 min-h-[44px] radius-token border"
+                className="text-2xl font-semibold px-3 py-1.5 min-h-[44px] radius-token border"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
                   borderColor: 'var(--accent-primary)',
@@ -1803,7 +1803,7 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
                 type="button"
                 onClick={() => void handleSaveTitle()}
                 disabled={actionBusy}
-                className="btn-transition px-3 min-h-[44px] radius-token text-xs font-medium"
+                className="btn-transition px-3.5 min-h-[44px] radius-token text-xs font-medium cursor-pointer"
                 style={{
                   backgroundColor: 'var(--accent-primary)',
                   color: 'var(--accent-fg)',
@@ -1814,15 +1814,15 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
               <button
                 type="button"
                 onClick={() => setEditingTitle(false)}
-                className="btn-transition px-3 min-h-[44px] radius-token border text-xs font-medium"
+                className="btn-transition px-3.5 min-h-[44px] radius-token border text-xs font-medium cursor-pointer"
                 style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}
               >
                 Cancel
               </button>
             </div>
           ) : (
-            <h1 className="text-2xl sm:text-3xl font-semibold truncate flex items-center gap-2.5">
-              <FolderOpenIcon className="w-6 h-6 shrink-0" />
+            <h1 className="text-2xl sm:text-3xl font-semibold truncate flex items-center gap-3">
+              <FolderOpenIcon className="w-6 h-6 shrink-0 opacity-85" />
               <button
                 type="button"
                 onClick={() => {
@@ -1838,18 +1838,18 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
           )}
 
           <div
-            className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs"
             style={{ color: 'var(--text-secondary)' }}
           >
-            <TextDecode text={vaultId} className="font-mono-tabular" />
+            <TextDecode text={vaultId} className="font-mono-tabular whitespace-nowrap" />
             <span aria-hidden="true">·</span>
-            <span className="font-mono-tabular inline-flex items-center gap-1">
+            <span className="font-mono-tabular inline-flex items-center gap-1 whitespace-nowrap">
               <OdometerValue value={formatBytes(totalPlaintextBytes)} />
               <span>/</span>
               <span>{formatBytes(MAX_VAULT_BYTES)}</span>
             </span>
             <span aria-hidden="true">·</span>
-            <span className="tabular-nums inline-flex items-center gap-1">
+            <span className="tabular-nums inline-flex items-center gap-1 whitespace-nowrap">
               <OdometerValue value={activeFiles.length} />
               <span>file{activeFiles.length === 1 ? '' : 's'}</span>
             </span>
@@ -1862,7 +1862,7 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
               <>
                 <span aria-hidden="true">·</span>
                 <span
-                  className="font-mono-tabular inline-flex items-center gap-1.5"
+                  className="font-mono-tabular inline-flex items-center gap-1.5 whitespace-nowrap"
                   title={`Expires ${formatExactDateTime(meta.expiresAt)}`}
                   style={{
                     color:
@@ -1883,7 +1883,7 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
           </div>
 
           <div
-            className="h-1.5 w-full max-w-xs radius-token overflow-hidden mt-1"
+            className="h-1.5 w-full max-w-sm radius-token overflow-hidden pt-0"
             style={{ backgroundColor: 'var(--bg-subtle)' }}
             aria-hidden="true"
           >
@@ -1898,123 +1898,128 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            disabled={actionBusy || zipBusy}
-            onClick={() => addInputRef.current?.click()}
-            className="btn-transition inline-flex items-center gap-1.5 px-3.5 min-h-[44px] radius-token text-sm font-medium whitespace-nowrap disabled:opacity-60 cursor-pointer"
-            style={{
-              backgroundColor: 'var(--accent-primary)',
-              color: 'var(--accent-fg)',
-            }}
-          >
-            <UploadIcon className="w-4 h-4" />
-            Add Files
-          </button>
-          <button
-            type="button"
-            disabled={actionBusy}
-            onClick={() => setNewFileOpen(true)}
-            className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[44px] radius-token border text-sm font-medium whitespace-nowrap hover:bg-[var(--bg-subtle)] disabled:opacity-60 cursor-pointer"
-            style={{
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            <FilePlusIcon className="w-4 h-4" />
-            New File
-          </button>
-          <button
-            type="button"
-            disabled={actionBusy}
-            onClick={() => {
-              setNewFolderDraft('');
-              setNewFolderOpen(true);
-            }}
-            className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[44px] radius-token border text-sm font-medium whitespace-nowrap hover:bg-[var(--bg-subtle)] disabled:opacity-60 cursor-pointer"
-            style={{
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            <FolderPlusIcon className="w-4 h-4" />
-            <span className="hidden sm:inline">New Folder</span>
-          </button>
-          {(activeFiles.length > 0 || manifest.note) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               disabled={actionBusy || zipBusy}
-              onClick={() => void handleDownloadAllZip()}
-              className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[44px] radius-token border text-sm font-medium whitespace-nowrap hover:bg-[var(--bg-subtle)] disabled:opacity-60 cursor-pointer"
+              onClick={() => addInputRef.current?.click()}
+              className="btn-transition inline-flex items-center gap-1.5 px-4 min-h-[44px] radius-token text-sm font-medium whitespace-nowrap disabled:opacity-60 cursor-pointer"
+              style={{
+                backgroundColor: 'var(--accent-primary)',
+                color: 'var(--accent-fg)',
+              }}
+            >
+              <UploadIcon className="w-4 h-4" />
+              Add Files
+            </button>
+            <button
+              type="button"
+              disabled={actionBusy}
+              onClick={() => setNewFileOpen(true)}
+              className="btn-transition inline-flex items-center gap-1.5 px-3.5 min-h-[44px] radius-token border text-sm font-medium whitespace-nowrap hover:bg-[var(--bg-subtle)] disabled:opacity-60 cursor-pointer"
               style={{
                 borderColor: 'var(--border-hairline)',
                 color: 'var(--text-primary)',
               }}
             >
-              <DownloadIcon className="w-4 h-4" />
-              <span>{zipBusy ? 'Packing...' : 'Download All'}</span>
+              <FilePlusIcon className="w-4 h-4" />
+              New File
             </button>
-          )}
-          {!manifest.note && !editingNote && (
             <button
               type="button"
               disabled={actionBusy}
               onClick={() => {
-                setNoteDraft('');
-                setEditingNote(true);
+                setNewFolderDraft('');
+                setNewFolderOpen(true);
               }}
-              className="btn-transition inline-flex items-center gap-1.5 px-3.5 min-h-[44px] radius-token border text-sm font-medium whitespace-nowrap hover:bg-[var(--bg-subtle)] disabled:opacity-60"
+              className="btn-transition inline-flex items-center gap-1.5 px-3.5 min-h-[44px] radius-token border text-sm font-medium whitespace-nowrap hover:bg-[var(--bg-subtle)] disabled:opacity-60 cursor-pointer"
               style={{
                 borderColor: 'var(--border-hairline)',
                 color: 'var(--text-primary)',
               }}
             >
-              <FileTextIcon className="w-4 h-4" />
-              Add Text
+              <FolderPlusIcon className="w-4 h-4" />
+              <span className="hidden sm:inline">New Folder</span>
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setSubView('logs');
-              window.history.pushState(null, '', `/v/${encodeURIComponent(vaultId)}/logs`);
-            }}
-            className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[44px] radius-token border text-sm font-medium whitespace-nowrap hover:bg-[var(--bg-subtle)] cursor-pointer"
-            style={{
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            <HistoryIcon className="w-4 h-4" />
-            <span className="hidden sm:inline">Logs</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setShareOpen(true)}
-            className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[44px] radius-token border text-sm font-medium whitespace-nowrap hover:bg-[var(--bg-subtle)] cursor-pointer"
-            style={{
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            <ShareIcon className="w-4 h-4" />
-            Share
-          </button>
-          <button
-            type="button"
-            onClick={lockVault}
-            aria-keyshortcuts="Control+Shift+L Meta+Shift+L"
-            title="Lock vault (Ctrl/Cmd+Shift+L)"
-            className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[44px] radius-token border text-sm font-medium whitespace-nowrap hover:bg-[var(--bg-subtle)] cursor-pointer"
-            style={{
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            <LockIcon className="w-4 h-4" />
-            Lock Vault
-          </button>
+            {(activeFiles.length > 0 || manifest.note) && (
+              <button
+                type="button"
+                disabled={actionBusy || zipBusy}
+                onClick={() => void handleDownloadAllZip()}
+                className="btn-transition inline-flex items-center gap-1.5 px-3.5 min-h-[44px] radius-token border text-sm font-medium whitespace-nowrap hover:bg-[var(--bg-subtle)] disabled:opacity-60 cursor-pointer"
+                style={{
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <DownloadIcon className="w-4 h-4" />
+                <span>{zipBusy ? 'Packing...' : 'Download All'}</span>
+              </button>
+            )}
+            {!manifest.note && !editingNote && (
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() => {
+                  setNoteDraft('');
+                  setEditingNote(true);
+                }}
+                className="btn-transition inline-flex items-center gap-1.5 px-3.5 min-h-[44px] radius-token border text-sm font-medium whitespace-nowrap hover:bg-[var(--bg-subtle)] disabled:opacity-60 cursor-pointer"
+                style={{
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <FileTextIcon className="w-4 h-4" />
+                Add Text
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setSubView('logs');
+                window.history.pushState(null, '', `/v/${encodeURIComponent(vaultId)}/logs`);
+              }}
+              className="btn-transition inline-flex items-center gap-1.5 px-3.5 min-h-[44px] radius-token border text-sm font-medium whitespace-nowrap hover:bg-[var(--bg-subtle)] cursor-pointer"
+              style={{
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <HistoryIcon className="w-4 h-4" />
+              <span className="hidden sm:inline">Logs</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShareOpen(true)}
+              className="btn-transition inline-flex items-center gap-1.5 px-3.5 min-h-[44px] radius-token border text-sm font-medium whitespace-nowrap hover:bg-[var(--bg-subtle)] cursor-pointer"
+              style={{
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <ShareIcon className="w-4 h-4" />
+              Share
+            </button>
+            <button
+              type="button"
+              onClick={lockVault}
+              aria-keyshortcuts="Control+Shift+L Meta+Shift+L"
+              title="Lock vault (Ctrl/Cmd+Shift+L)"
+              className="btn-transition inline-flex items-center gap-1.5 px-3.5 min-h-[44px] radius-token border text-sm font-medium whitespace-nowrap hover:bg-[var(--bg-subtle)] cursor-pointer"
+              style={{
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <LockIcon className="w-4 h-4" />
+              Lock Vault
+            </button>
+          </div>
         </div>
       </section>
 
@@ -2022,15 +2027,15 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
       {(manifest.note || editingNote) && (
         <section
           aria-label="Encrypted text"
-          className="radius-token border p-4 sm:p-5 space-y-3 handoff-in"
+          className="radius-token border p-5 sm:p-6 space-y-4 handoff-in"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-hairline)',
           }}
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-sm font-semibold flex items-center gap-2">
-              <FileTextIcon className="w-4 h-4" />
+              <FileTextIcon className="w-4 h-4 opacity-80" />
               <span>Encrypted text</span>
             </h2>
             {!editingNote && manifest.note && (
@@ -2038,7 +2043,7 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
                 <button
                   type="button"
                   onClick={() => void handleCopyNote()}
-                  className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[44px] radius-token border text-xs font-medium hover:bg-[var(--bg-subtle)]"
+                  className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[44px] radius-token border text-xs font-medium hover:bg-[var(--bg-subtle)] cursor-pointer"
                   style={{
                     borderColor: noteCopied ? 'var(--status-success)' : 'var(--border-hairline)',
                     color: noteCopied ? 'var(--status-success)' : 'var(--text-primary)',
@@ -2050,7 +2055,7 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
                 <button
                   type="button"
                   onClick={handleDownloadNote}
-                  className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[44px] radius-token border text-xs font-medium hover:bg-[var(--bg-subtle)]"
+                  className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[44px] radius-token border text-xs font-medium hover:bg-[var(--bg-subtle)] cursor-pointer"
                   style={{
                     borderColor: 'var(--border-hairline)',
                     color: 'var(--text-secondary)',
@@ -2066,7 +2071,7 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
                     setNoteDraft(manifest.note ?? '');
                     setEditingNote(true);
                   }}
-                  className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[44px] radius-token border text-xs font-medium hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                  className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[44px] radius-token border text-xs font-medium hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
                   style={{
                     borderColor: 'var(--border-hairline)',
                     color: 'var(--text-secondary)',
@@ -2215,7 +2220,7 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
             id="sort-select"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as SortKey)}
-            className="px-3 min-h-[44px] radius-token border text-sm"
+            className="pl-3 pr-9 min-h-[44px] radius-token border text-sm cursor-pointer"
             style={{
               backgroundColor: 'var(--bg-surface)',
               borderColor: 'var(--border-hairline)',
@@ -2238,7 +2243,7 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
               onClick={() => setViewMode('folder')}
               aria-pressed={viewMode === 'folder'}
               aria-label="Folder grid view"
-              className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[44px] text-xs font-medium cursor-pointer"
+              className="btn-transition inline-flex items-center gap-1.5 px-3.5 min-h-[44px] text-xs font-medium cursor-pointer"
               style={{
                 backgroundColor: viewMode === 'folder' ? 'var(--bg-subtle)' : 'transparent',
                 color: viewMode === 'folder' ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -2252,7 +2257,7 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
               onClick={() => setViewMode('list')}
               aria-pressed={viewMode === 'list'}
               aria-label="List view"
-              className="btn-transition inline-flex items-center gap-1.5 px-3 min-h-[44px] text-xs font-medium border-l cursor-pointer"
+              className="btn-transition inline-flex items-center gap-1.5 px-3.5 min-h-[44px] text-xs font-medium border-l cursor-pointer"
               style={{
                 borderColor: 'var(--border-hairline)',
                 backgroundColor: viewMode === 'list' ? 'var(--bg-subtle)' : 'transparent',
@@ -2279,54 +2284,100 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
       )}
 
       {/* Tabs & Folder Breadcrumbs */}
-      <section
-        className="space-y-4 pt-4 border-t"
-        style={{ borderColor: 'var(--border-hairline)' }}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div
-            role="tablist"
-            aria-label="Vault sections"
-            className="inline-flex items-center radius-token border overflow-hidden"
-            style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-surface)' }}
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={workspaceTab === 'files'}
-              onClick={() => setWorkspaceTab('files')}
-              className="btn-transition inline-flex items-center gap-2 px-3.5 min-h-[40px] text-xs font-medium cursor-pointer"
-              style={{
-                backgroundColor: workspaceTab === 'files' ? 'var(--bg-subtle)' : 'transparent',
-                color: workspaceTab === 'files' ? 'var(--text-primary)' : 'var(--text-secondary)',
-              }}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-4 min-w-0">
+            <div
+              role="tablist"
+              aria-label="Vault sections"
+              className="inline-flex items-center radius-token border overflow-hidden shrink-0"
+              style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-surface)' }}
             >
-              <FolderIcon className="w-3.5 h-3.5" />
-              <span>Files</span>
-              <span className="font-mono-tabular" style={{ color: 'var(--text-muted)' }}>
-                {activeFiles.length}
-              </span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={workspaceTab === 'trash'}
-              onClick={() => setWorkspaceTab('trash')}
-              className="btn-transition inline-flex items-center gap-2 px-3.5 min-h-[40px] text-xs font-medium border-l cursor-pointer"
-              style={{
-                borderColor: 'var(--border-hairline)',
-                backgroundColor: workspaceTab === 'trash' ? 'var(--bg-subtle)' : 'transparent',
-                color: workspaceTab === 'trash' ? 'var(--text-primary)' : 'var(--text-secondary)',
-              }}
-            >
-              <TrashIcon className="w-3.5 h-3.5" />
-              <span>Recently Deleted</span>
-              {trashedFiles.length > 0 && (
-                <span className="font-mono-tabular" style={{ color: 'var(--status-warning)' }}>
-                  {trashedFiles.length}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={workspaceTab === 'files'}
+                onClick={() => setWorkspaceTab('files')}
+                className="btn-transition inline-flex items-center gap-2 px-3.5 min-h-[44px] text-xs font-medium cursor-pointer"
+                style={{
+                  backgroundColor: workspaceTab === 'files' ? 'var(--bg-subtle)' : 'transparent',
+                  color: workspaceTab === 'files' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                }}
+              >
+                <FolderIcon className="w-3.5 h-3.5" />
+                <span>Files</span>
+                <span className="font-mono-tabular" style={{ color: 'var(--text-muted)' }}>
+                  {activeFiles.length}
                 </span>
-              )}
-            </button>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={workspaceTab === 'trash'}
+                onClick={() => setWorkspaceTab('trash')}
+                className="btn-transition inline-flex items-center gap-2 px-3.5 min-h-[44px] text-xs font-medium border-l cursor-pointer"
+                style={{
+                  borderColor: 'var(--border-hairline)',
+                  backgroundColor: workspaceTab === 'trash' ? 'var(--bg-subtle)' : 'transparent',
+                  color: workspaceTab === 'trash' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                }}
+              >
+                <TrashIcon className="w-3.5 h-3.5" />
+                <span>Recently Deleted</span>
+                {trashedFiles.length > 0 && (
+                  <span className="font-mono-tabular" style={{ color: 'var(--status-warning)' }}>
+                    {trashedFiles.length}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {/* Clickable Folder Breadcrumbs */}
+            {workspaceTab === 'files' && !isFilteringGlobally && (
+              <nav aria-label="Folder breadcrumbs" className="text-xs min-w-0">
+                <ol className="flex flex-wrap items-center gap-x-1 gap-y-1 font-mono-tabular">
+                  <li>
+                    <button
+                      type="button"
+                      aria-current={currentFolder === '' ? 'page' : undefined}
+                      onClick={() => setCurrentFolder('')}
+                      className={`btn-transition inline-flex items-center gap-1.5 px-2.5 min-h-[40px] radius-token cursor-pointer hover:bg-[var(--bg-subtle)] ${
+                        currentFolder === '' ? 'font-semibold' : ''
+                      }`}
+                      style={{
+                        color: currentFolder === '' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      <FolderOpenIcon className="w-3.5 h-3.5" />
+                      <span>Root</span>
+                    </button>
+                  </li>
+                  {folderBreadcrumbs.map((crumb, idx) => {
+                    const isLast = idx === folderBreadcrumbs.length - 1;
+                    return (
+                      <li key={crumb.path} className="inline-flex items-center gap-1">
+                        <span aria-hidden="true" style={{ color: 'var(--text-muted)' }}>
+                          /
+                        </span>
+                        <button
+                          type="button"
+                          aria-current={isLast ? 'page' : undefined}
+                          onClick={() => setCurrentFolder(crumb.path)}
+                          className={`btn-transition px-2.5 min-h-[40px] radius-token cursor-pointer hover:bg-[var(--bg-subtle)] ${
+                            isLast ? 'font-semibold' : ''
+                          }`}
+                          style={{
+                            color: isLast ? 'var(--text-primary)' : 'var(--text-secondary)',
+                          }}
+                        >
+                          {crumb.label}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </nav>
+            )}
           </div>
 
           {workspaceTab === 'trash' && trashedFiles.length > 0 && (
@@ -2342,53 +2393,6 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
             </Button>
           )}
         </div>
-
-        {/* Clickable Folder Breadcrumbs */}
-        {workspaceTab === 'files' && !isFilteringGlobally && (
-          <nav aria-label="Folder breadcrumbs" className="text-xs">
-            <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-1 font-mono-tabular">
-              <li>
-                <button
-                  type="button"
-                  aria-current={currentFolder === '' ? 'page' : undefined}
-                  onClick={() => setCurrentFolder('')}
-                  className={`btn-transition inline-flex items-center gap-1.5 px-2 min-h-[36px] radius-token cursor-pointer hover:bg-[var(--bg-subtle)] ${
-                    currentFolder === '' ? 'font-semibold' : ''
-                  }`}
-                  style={{
-                    color: currentFolder === '' ? 'var(--text-primary)' : 'var(--text-secondary)',
-                  }}
-                >
-                  <FolderOpenIcon className="w-3.5 h-3.5" />
-                  <span>Root</span>
-                </button>
-              </li>
-              {folderBreadcrumbs.map((crumb, idx) => {
-                const isLast = idx === folderBreadcrumbs.length - 1;
-                return (
-                  <li key={crumb.path} className="inline-flex items-center gap-1.5">
-                    <span aria-hidden="true" style={{ color: 'var(--text-muted)' }}>
-                      /
-                    </span>
-                    <button
-                      type="button"
-                      aria-current={isLast ? 'page' : undefined}
-                      onClick={() => setCurrentFolder(crumb.path)}
-                      className={`btn-transition px-2 min-h-[36px] radius-token cursor-pointer hover:bg-[var(--bg-subtle)] ${
-                        isLast ? 'font-semibold' : ''
-                      }`}
-                      style={{
-                        color: isLast ? 'var(--text-primary)' : 'var(--text-secondary)',
-                      }}
-                    >
-                      {crumb.label}
-                    </button>
-                  </li>
-                );
-              })}
-            </ol>
-          </nav>
-        )}
 
         {/* Inline New Folder input */}
         {newFolderOpen && (
@@ -2921,9 +2925,6 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
                               <span>{formatBytes(entry.size)}</span>
                               <span aria-hidden="true">·</span>
                               <span className="tabular-nums">{formatDate(entry.uploadedAt)}</span>
-                              {idx === 0 && (
-                                <span className="ml-auto text-[10px] opacity-65">← swipe</span>
-                              )}
                             </div>
 
                             <div className="flex flex-wrap items-center gap-1 pt-0.5 -ml-2">
@@ -3062,30 +3063,30 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
                             )}
                           </td>
                           <td
-                            className="py-2.5 px-4 text-xs font-mono-tabular whitespace-nowrap"
+                            className="py-3.5 px-4 text-xs font-mono-tabular whitespace-nowrap"
                             style={{ color: 'var(--text-secondary)' }}
                           >
                             {getShortMimeLabel(entry.mimeType, entry.name)}
                           </td>
                           <td
-                            className="py-2.5 px-4 text-xs font-mono-tabular text-right whitespace-nowrap"
+                            className="py-3.5 px-4 text-xs font-mono-tabular text-right whitespace-nowrap"
                             style={{ color: 'var(--text-secondary)' }}
                           >
                             {formatBytes(entry.size)}
                           </td>
                           <td
-                            className="py-2.5 px-4 text-xs tabular-nums whitespace-nowrap"
+                            className="py-3.5 px-4 text-xs tabular-nums whitespace-nowrap"
                             style={{ color: 'var(--text-secondary)' }}
                           >
                             {formatDate(entry.uploadedAt)}
                           </td>
-                          <td className="py-2.5 pl-4 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1">
+                          <td className="py-3.5 pl-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => void handlePreview(entry)}
                                 aria-label={`Preview ${entry.name}`}
-                                className="btn-transition px-2.5 min-h-[44px] radius-token text-xs font-medium hover:bg-[var(--bg-subtle)] cursor-pointer"
+                                className="btn-transition px-2.5 min-h-[40px] radius-token text-xs font-medium hover:bg-[var(--bg-subtle)] cursor-pointer"
                                 style={{ color: 'var(--text-primary)' }}
                               >
                                 Preview
@@ -3094,7 +3095,7 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
                                 type="button"
                                 onClick={() => void handleDownload(entry)}
                                 aria-label={`Download ${entry.name}`}
-                                className="btn-transition inline-flex items-center justify-center min-w-[40px] min-h-[44px] radius-token hover:bg-[var(--bg-subtle)] cursor-pointer"
+                                className="btn-transition inline-flex items-center justify-center min-w-[40px] min-h-[40px] radius-token hover:bg-[var(--bg-subtle)] cursor-pointer"
                                 style={{ color: 'var(--text-secondary)' }}
                               >
                                 <DownloadIcon className="w-4 h-4" />
@@ -3105,7 +3106,7 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
                                 disabled={actionBusy}
                                 aria-label={`Move ${entry.name}`}
                                 title="Move to folder"
-                                className="btn-transition px-2 min-h-[44px] radius-token text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
+                                className="btn-transition px-2.5 min-h-[40px] radius-token text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
                                 style={{ color: 'var(--text-secondary)' }}
                               >
                                 Move
@@ -3117,7 +3118,7 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
                                   setRenameDraft(entry.name);
                                 }}
                                 disabled={actionBusy}
-                                className="btn-transition px-2 min-h-[44px] radius-token text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
+                                className="btn-transition px-2.5 min-h-[40px] radius-token text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
                                 style={{ color: 'var(--text-secondary)' }}
                               >
                                 Rename
@@ -3129,7 +3130,7 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
                                   replaceInputRef.current?.click();
                                 }}
                                 disabled={actionBusy}
-                                className="btn-transition px-2 min-h-[44px] radius-token text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
+                                className="btn-transition px-2.5 min-h-[40px] radius-token text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
                                 style={{ color: 'var(--text-secondary)' }}
                               >
                                 Replace
@@ -3139,7 +3140,7 @@ export function VaultPage({ vaultId, initialSubView = 'files', onNavigate }: Vau
                                 onClick={() => void handleSoftDeleteFile(entry)}
                                 disabled={actionBusy}
                                 aria-label={`Delete ${entry.name}`}
-                                className="btn-transition inline-flex items-center justify-center min-w-[40px] min-h-[44px] radius-token hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
+                                className="btn-transition inline-flex items-center justify-center min-w-[40px] min-h-[40px] radius-token hover:bg-[var(--bg-subtle)] disabled:opacity-50 cursor-pointer"
                                 style={{ color: 'var(--status-danger)' }}
                               >
                                 <TrashIcon className="w-4 h-4" />

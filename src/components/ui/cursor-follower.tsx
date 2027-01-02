@@ -16,7 +16,7 @@ export function CursorFollower() {
     const el = circleRef.current;
     if (!el) return;
 
-    const radius = 56;
+    const radius = 90;
     let targetX = -200;
     let targetY = -200;
     let currentX = -200;

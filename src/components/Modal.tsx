@@ -43,11 +43,15 @@ export function Modal({
 
     const panel = panelRef.current;
     if (panel) {
+      const explicitTarget = panel.querySelector<HTMLElement>('[data-autofocus]:not([disabled])');
+      const firstField = panel.querySelector<HTMLElement>(
+        'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled])'
+      );
       const body = panel.querySelector<HTMLElement>('[data-modal-body]');
       const firstBodyFocusable = body?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
       const firstFocusable =
         firstBodyFocusable ?? panel.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-      (firstFocusable ?? panel).focus();
+      (explicitTarget ?? firstField ?? firstFocusable ?? panel).focus();
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {

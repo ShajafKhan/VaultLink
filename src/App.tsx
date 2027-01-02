@@ -1,4 +1,4 @@
-import { lazy, type ReactNode, type RefObject, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, type ReactNode, type RefObject, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ThemeAnimationType, useModeAnimation } from 'react-theme-switch-animation';
 import { getAuthSession } from './api/client';
 import { shouldInterceptLink } from './components/Breadcrumb';
@@ -226,7 +226,7 @@ export function AppShell({
             paddingTop: 'env(safe-area-inset-top)',
           }}
         >
-          <div className="max-w-[1040px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="max-w-[1160px] mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
             <a
               href="/"
               onClick={(e) => {
@@ -243,7 +243,7 @@ export function AppShell({
 
             <nav
               aria-label="Primary navigation"
-              className="flex items-center gap-3 sm:gap-6 text-sm"
+              className="flex items-center gap-4 sm:gap-8 text-sm"
             >
               <a
                 href="/new"
@@ -318,7 +318,7 @@ export function AppShell({
         </header>
 
         <ElasticScrollWrapper className="flex-1 flex flex-col">
-          <main id="main-content" className="flex-1 w-full max-w-[1040px] mx-auto px-4 sm:px-6 py-10 sm:py-14">
+          <main id="main-content" className="flex-1 w-full max-w-[1160px] mx-auto px-4 sm:px-8 py-12 sm:py-16">
             {children}
           </main>
         </ElasticScrollWrapper>
@@ -331,7 +331,7 @@ export function AppShell({
             }}
           >
             <div
-              className="max-w-[1040px] mx-auto px-4 sm:px-6 py-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs"
+              className="max-w-[1160px] mx-auto px-4 sm:px-8 py-7 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs"
               style={{ color: 'var(--text-muted)' }}
             >
               <span>VaultLink · Client-side AES-256-GCM encryption</span>
@@ -538,8 +538,16 @@ export function App({ initialPath }: AppProps = {}) {
     },
   });
 
+  const themeBusyRef = useRef(false);
+
   function toggleTheme() {
-    void toggleSwitchTheme();
+    if (themeBusyRef.current) return;
+    themeBusyRef.current = true;
+    void toggleSwitchTheme().finally(() => {
+      window.setTimeout(() => {
+        themeBusyRef.current = false;
+      }, 220);
+    });
   }
 
   const suspenseFallback =

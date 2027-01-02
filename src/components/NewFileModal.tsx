@@ -78,6 +78,7 @@ export function NewFileModal({
           </label>
           <Input
             id="new-file-path"
+            data-autofocus=""
             type="text"
             autoComplete="off"
             spellCheck={false}
