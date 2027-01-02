@@ -7,6 +7,7 @@ import { HomePage } from './pages/HomePage';
 import { PrivacyPage, TermsPage } from './pages/LegalPages';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { SecurityPage } from './pages/SecurityPage';
+import { StatusPage } from './pages/StatusPage';
 import {
   buildStructuredData,
   getRouteMeta,
@@ -58,6 +59,9 @@ export function renderRoute(pathname: string): PrerenderResult {
       break;
     case 'security':
       pageNode = <SecurityPage onNavigate={noop} />;
+      break;
+    case 'status':
+      pageNode = <StatusPage onNavigate={noop} />;
       break;
     case 'privacy':
       pageNode = <PrivacyPage onNavigate={noop} />;

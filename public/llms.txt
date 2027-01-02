@@ -7,6 +7,7 @@
 - [Home](https://vaultlink-app.pages.dev/): Product overview, security specifications, vault lookup, FAQ, and creator info.
 - [New Vault](https://vaultlink-app.pages.dev/new): Upload files, choose a passphrase and expiration window (24 hours to 360 days), and encrypt locally.
 - [Security](https://vaultlink-app.pages.dev/security): Cryptographic flow, D1/R2 data-at-rest table, threat model matrix, and DevTools self-check.
+- [System Status](https://vaultlink-app.pages.dev/status): Live readiness check for the Worker API, Cloudflare D1, and Cloudflare R2.
 - [Privacy Policy](https://vaultlink-app.pages.dev/privacy): What the server stores, what never leaves the browser, and expiration rules.
 - [Terms of Service](https://vaultlink-app.pages.dev/terms): Acceptable use, no passphrase recovery, storage limits, and abuse reporting.
 

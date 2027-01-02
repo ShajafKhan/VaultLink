@@ -93,6 +93,7 @@ const ROUTES = [
   { path: '/signup', outFile: 'signup.html' },
   { path: '/forgot-password', outFile: 'forgot-password.html' },
   { path: '/security', outFile: 'security.html' },
+  { path: '/status', outFile: 'status.html' },
   { path: '/privacy', outFile: 'privacy.html' },
   { path: '/terms', outFile: 'terms.html' },
   { path: '/__404__', outFile: '404.html' },

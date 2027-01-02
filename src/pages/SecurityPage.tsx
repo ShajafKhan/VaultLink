@@ -294,6 +294,17 @@ export function SecurityPage({ onNavigate = () => undefined }: SecurityPageProps
         style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}
       >
         <a
+          href="/status"
+          onClick={(e) => {
+            if (!shouldInterceptLink(e)) return;
+            e.preventDefault();
+            onNavigate('/status');
+          }}
+          className="underline hover:text-[var(--text-primary)] inline-flex items-center min-h-[44px] -my-2.5"
+        >
+          System Status
+        </a>
+        <a
           href="/privacy"
           onClick={(e) => {
             if (!shouldInterceptLink(e)) return;

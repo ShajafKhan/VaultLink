@@ -2,6 +2,7 @@ import { lazy, type ReactNode, Suspense, useCallback, useEffect, useState } from
 import { getAuthSession } from './api/client';
 import { shouldInterceptLink } from './components/Breadcrumb';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { FeedbackModal } from './components/FeedbackModal';
 import { MoonIcon, SunIcon } from './components/Icons';
 import { ElasticScrollWrapper } from './components/ui/elastic-scroll-wrapper';
 import { Skeleton } from './components/ui/skeleton';
@@ -30,6 +31,8 @@ const loadForgotPasswordPage = () =>
   import('./pages/AuthPages').then((m) => ({ default: m.ForgotPasswordPage }));
 const loadSecurityPage = () =>
   import('./pages/SecurityPage').then((m) => ({ default: m.SecurityPage }));
+const loadStatusPage = () =>
+  import('./pages/StatusPage').then((m) => ({ default: m.StatusPage }));
 const loadPrivacyPage = () =>
   import('./pages/LegalPages').then((m) => ({ default: m.PrivacyPage }));
 const loadTermsPage = () =>
@@ -45,6 +48,7 @@ const LoginPage = lazy(loadLoginPage);
 const SignupPage = lazy(loadSignupPage);
 const ForgotPasswordPage = lazy(loadForgotPasswordPage);
 const SecurityPage = lazy(loadSecurityPage);
+const StatusPage = lazy(loadStatusPage);
 const PrivacyPage = lazy(loadPrivacyPage);
 const TermsPage = lazy(loadTermsPage);
 const NotFoundPage = lazy(loadNotFoundPage);
@@ -65,6 +69,8 @@ export function preloadRouteChunk(pathname: string): Promise<unknown> {
       return loadForgotPasswordPage();
     case 'security':
       return loadSecurityPage();
+    case 'status':
+      return loadStatusPage();
     case 'privacy':
       return loadPrivacyPage();
     case 'terms':
@@ -185,6 +191,8 @@ export function AppShell({
   onToggleTheme,
   children,
 }: AppShellProps) {
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+
   return (
     <ErrorBoundary>
       <div
@@ -329,6 +337,17 @@ export function AppShell({
                   Security
                 </a>
                 <a
+                  href="/status"
+                  onClick={(e) => {
+                    if (!shouldInterceptLink(e)) return;
+                    e.preventDefault();
+                    onNavigate('/status');
+                  }}
+                  className="hover:underline min-h-[44px] inline-flex items-center whitespace-nowrap"
+                >
+                  Status
+                </a>
+                <a
                   href="/privacy"
                   onClick={(e) => {
                     if (!shouldInterceptLink(e)) return;
@@ -350,6 +369,13 @@ export function AppShell({
                 >
                   Terms of Service
                 </a>
+                <button
+                  type="button"
+                  onClick={() => setFeedbackOpen(true)}
+                  className="hover:underline min-h-[44px] inline-flex items-center whitespace-nowrap cursor-pointer"
+                >
+                  Feedback &amp; Ideas
+                </button>
                 <a
                   href="/llms.txt"
                   className="hover:underline min-h-[44px] inline-flex items-center whitespace-nowrap"
@@ -360,6 +386,7 @@ export function AppShell({
             </div>
           </footer>
       </div>
+      <FeedbackModal open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
     </ErrorBoundary>
   );
 }
@@ -501,6 +528,7 @@ export function App({ initialPath }: AppProps = {}) {
           )}
           {route.page === 'forgot-password' && <ForgotPasswordPage onNavigate={navigate} />}
           {route.page === 'security' && <SecurityPage onNavigate={navigate} />}
+          {route.page === 'status' && <StatusPage onNavigate={navigate} />}
           {route.page === 'privacy' && <PrivacyPage onNavigate={navigate} />}
           {route.page === 'terms' && <TermsPage onNavigate={navigate} />}
           {route.page === 'notfound' && <NotFoundPage onNavigate={navigate} />}

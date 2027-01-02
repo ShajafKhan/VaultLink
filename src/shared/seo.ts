@@ -57,6 +57,7 @@ export type AppRoute =
   | { page: 'signup' }
   | { page: 'forgot-password' }
   | { page: 'security' }
+  | { page: 'status' }
   | { page: 'privacy' }
   | { page: 'terms' }
   | { page: 'notfound' };
@@ -85,6 +86,7 @@ export const STATIC_ROUTE_SLUGS = new Set([
   '/signup',
   '/forgot-password',
   '/security',
+  '/status',
   '/privacy',
   '/terms',
 ]);
@@ -111,6 +113,7 @@ export function matchRoute(pathname: string): AppRoute {
   if (normalized === '/signup') return { page: 'signup' };
   if (normalized === '/forgot-password') return { page: 'forgot-password' };
   if (normalized === '/security') return { page: 'security' };
+  if (normalized === '/status') return { page: 'status' };
   if (normalized === '/privacy') return { page: 'privacy' };
   if (normalized === '/terms') return { page: 'terms' };
   const vaultMatch = normalized.match(/^\/v\/([^/]+)$/);
@@ -160,6 +163,19 @@ export function getRouteMeta(route: AppRoute): RouteMeta {
         breadcrumbs: [
           { label: 'Home', href: '/' },
           { label: 'Security', href: '/security' },
+        ],
+      };
+    case 'status':
+      return {
+        title: 'System Status | VaultLink',
+        description:
+          'Live health and readiness check for the VaultLink API, Cloudflare D1 metadata database, and Cloudflare R2 encrypted blob storage.',
+        robots: 'index, follow',
+        canonicalPath: '/status',
+        ogPath: '/status',
+        breadcrumbs: [
+          { label: 'Home', href: '/' },
+          { label: 'Status', href: '/status' },
         ],
       };
     case 'privacy':

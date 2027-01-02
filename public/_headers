@@ -21,6 +21,12 @@
 /security/
   X-Robots-Tag: index, follow
 
+/status
+  X-Robots-Tag: index, follow
+
+/status/
+  X-Robots-Tag: index, follow
+
 /privacy
   X-Robots-Tag: index, follow
 

@@ -11,6 +11,7 @@ describe('SEO routing and structured data', () => {
   it('normalizes static route casing, duplicate slashes, and trailing slashes', () => {
     expect(normalizePathname('/NEW/')).toBe('/new');
     expect(normalizePathname('/SECURITY/')).toBe('/security');
+    expect(normalizePathname('/STATUS/')).toBe('/status');
     expect(normalizePathname('//Privacy///')).toBe('/privacy');
     expect(normalizePathname('/TERMS/')).toBe('/terms');
     expect(normalizePathname('/Dashboard/')).toBe('/dashboard');
@@ -25,6 +26,7 @@ describe('SEO routing and structured data', () => {
     expect(matchRoute('/')).toEqual({ page: 'home' });
     expect(matchRoute('/new/')).toEqual({ page: 'new' });
     expect(matchRoute('/security/')).toEqual({ page: 'security' });
+    expect(matchRoute('/status/')).toEqual({ page: 'status' });
     expect(matchRoute('/privacy')).toEqual({ page: 'privacy' });
     expect(matchRoute('/terms')).toEqual({ page: 'terms' });
     expect(matchRoute('/dashboard')).toEqual({ page: 'dashboard' });
@@ -39,6 +41,7 @@ describe('SEO routing and structured data', () => {
     expect(getRouteMeta({ page: 'home' }).robots).toBe('index, follow');
     expect(getRouteMeta({ page: 'new' }).robots).toBe('index, follow');
     expect(getRouteMeta({ page: 'security' }).robots).toBe('index, follow');
+    expect(getRouteMeta({ page: 'status' }).robots).toBe('index, follow');
     expect(getRouteMeta({ page: 'privacy' }).robots).toBe('index, follow');
     expect(getRouteMeta({ page: 'terms' }).robots).toBe('index, follow');
     expect(getRouteMeta({ page: 'dashboard' }).robots).toBe('noindex, follow');
@@ -71,6 +74,10 @@ describe('SEO routing and structured data', () => {
     const securityLd = buildStructuredData({ page: 'security' });
     const securityGraph = securityLd['@graph'] as Array<Record<string, unknown>>;
     expect(securityGraph.map((n) => n['@type'])).toEqual(['WebPage', 'BreadcrumbList']);
+
+    const statusLd = buildStructuredData({ page: 'status' });
+    const statusGraph = statusLd['@graph'] as Array<Record<string, unknown>>;
+    expect(statusGraph.map((n) => n['@type'])).toEqual(['WebPage', 'BreadcrumbList']);
 
     const privacyLd = buildStructuredData({ page: 'privacy' });
     const privacyGraph = privacyLd['@graph'] as Array<Record<string, unknown>>;

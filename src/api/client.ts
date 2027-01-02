@@ -157,6 +157,17 @@ async function requestJson<T>(
   }
 }
 
+export interface HealthStatusResponse {
+  status: string;
+  d1?: string;
+  r2?: string;
+  timestamp?: string;
+}
+
+export async function getHealthStatus(): Promise<HealthStatusResponse> {
+  return requestJson<HealthStatusResponse>('/health', {}, { retries: 0, timeoutMs: 10_000 });
+}
+
 export async function getAppConfig(): Promise<AppConfigResponse> {
   return requestJson<AppConfigResponse>('/api/config');
 }
