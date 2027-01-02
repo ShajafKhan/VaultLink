@@ -29,8 +29,13 @@ export function Modal({
 }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
   const headingId = useId();
   const descId = useId();
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -38,14 +43,17 @@ export function Modal({
 
     const panel = panelRef.current;
     if (panel) {
-      const firstFocusable = panel.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+      const body = panel.querySelector<HTMLElement>('[data-modal-body]');
+      const firstBodyFocusable = body?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+      const firstFocusable =
+        firstBodyFocusable ?? panel.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
       (firstFocusable ?? panel).focus();
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key !== 'Tab' || !panelRef.current) return;
@@ -80,7 +88,7 @@ export function Modal({
         previousFocusRef.current.focus();
       }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -90,7 +98,7 @@ export function Modal({
       style={{ backgroundColor: 'oklch(0.08 0.01 255 / 0.72)' }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
-          onClose();
+          onCloseRef.current();
         }
       }}
     >
@@ -128,7 +136,7 @@ export function Modal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => onCloseRef.current()}
             aria-label="Close dialog"
             className="btn-transition flex items-center justify-center min-w-[44px] min-h-[44px] -mr-2 -mt-2 radius-token shrink-0 hover:bg-[var(--bg-subtle)]"
             style={{ color: 'var(--text-secondary)' }}
@@ -136,7 +144,9 @@ export function Modal({
             <CloseIcon className="w-4 h-4" />
           </button>
         </div>
-        <div className="px-6 py-5">{children}</div>
+        <div data-modal-body className="px-6 py-5">
+          {children}
+        </div>
       </div>
     </div>
   );

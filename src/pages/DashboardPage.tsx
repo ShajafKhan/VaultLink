@@ -49,7 +49,7 @@ interface DashboardPageProps {
   providers?: AuthProvider[];
   authChecked?: boolean;
   onAuthChange?: (user: AuthUser | null, providers?: AuthProvider[]) => void;
-  onNavigate: (path: string) => void;
+  onNavigate: (path: string, options?: { replace?: boolean }) => void;
 }
 
 const PROVIDER_LABELS: Record<AuthProvider, string> = {
@@ -152,17 +152,18 @@ export function DashboardPage({
       if (err instanceof ApiError && err.status === 401) {
         onAuthChange?.(null, []);
         setVaults([]);
+        onNavigate('/login', { replace: true });
       } else {
         setError(err instanceof Error ? err.message : 'Unable to load your vaults.');
       }
     } finally {
       setLoadingVaults(false);
     }
-  }, [user, onAuthChange]);
+  }, [user, onAuthChange, onNavigate]);
 
   useEffect(() => {
     if (authChecked && !user) {
-      onNavigate('/login');
+      onNavigate('/login', { replace: true });
     }
   }, [authChecked, user, onNavigate]);
 
@@ -228,12 +229,12 @@ export function DashboardPage({
     setLinkModalOpen(true);
   }
 
-  function closeLinkModal() {
+  const closeLinkModal = useCallback(() => {
     if (linking) return;
     setLinkModalOpen(false);
     setLinkError(null);
     setLinkPassphrase('');
-  }
+  }, [linking]);
 
   async function handleLinkVaultSubmit(e: FormEvent) {
     e.preventDefault();
@@ -273,7 +274,7 @@ export function DashboardPage({
       if (err instanceof ApiError && err.status === 401) {
         onAuthChange?.(null, []);
         setLinkModalOpen(false);
-        setError('Your session expired. Log in again to link a vault.');
+        onNavigate('/login', { replace: true });
       } else {
         setLinkError(err instanceof Error ? err.message : 'Unable to link this vault.');
       }
@@ -327,6 +328,7 @@ export function DashboardPage({
       setVaults([]);
       setPasskeys([]);
       setStatusMessage('');
+      onNavigate('/login', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not sign out.');
     } finally {
@@ -334,7 +336,7 @@ export function DashboardPage({
     }
   }
 
-  const isLoadingInitial = providerConfig.googleEnabled === null || !authChecked;
+  const isLoadingInitial = !authChecked;
   const visibleProviders = Array.from(
     new Set<AuthProvider>([
       ...providers,
@@ -800,7 +802,7 @@ export function DashboardPage({
             onClick={(e) => {
               if (!shouldInterceptLink(e)) return;
               e.preventDefault();
-              onNavigate('/login');
+              onNavigate('/login', { replace: true });
             }}
             className={buttonVariants()}
           >

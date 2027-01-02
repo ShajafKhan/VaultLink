@@ -94,7 +94,7 @@ interface AuthOptionsPanelProps {
   notice?: string | null;
   onNoticeChange?: (notice: string | null) => void;
   onSignedIn: (user: AuthUser, linkedProviders?: AuthProvider[]) => void;
-  onNavigate: (path: string) => void;
+  onNavigate: (path: string, options?: { replace?: boolean }) => void;
   showSecondaryLinks?: boolean;
 }
 
@@ -170,14 +170,51 @@ export function AuthOptionsPanel({
   }
 
   if (providers.googleEnabled === null) {
+    const emailSkeleton = (
+      <div className="space-y-4">
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <Skeleton className="h-4 w-28" />
+            {mode === 'login' && <Skeleton className="h-3.5 w-24" />}
+          </div>
+          <Skeleton className="h-11 w-full" />
+        </div>
+        <Skeleton className="h-12 w-full" />
+        <Skeleton className="h-3.5 w-4/5 mx-auto" />
+      </div>
+    );
+    const dividerSkeleton = (
+      <div className="flex items-center gap-3 py-1" aria-hidden="true">
+        <div className="flex-1 border-t" style={{ borderColor: 'var(--border-hairline)' }} />
+        <Skeleton className="h-3 w-7" />
+        <div className="flex-1 border-t" style={{ borderColor: 'var(--border-hairline)' }} />
+      </div>
+    );
+    const providerSkeleton = (
+      <div className="space-y-2.5">
+        <Skeleton className="h-11 w-full" />
+        <Skeleton className="h-11 w-full" />
+      </div>
+    );
+
     return (
-      <div className="space-y-3" aria-busy="true">
+      <div className="space-y-5" aria-busy="true">
         <p role="status" className="sr-only">
           Loading log-in options...
         </p>
-        <Skeleton className="h-11 w-full" />
-        <Skeleton className="h-11 w-full" />
-        <Skeleton className="h-11 w-full" />
+        {mode === 'login' ? (
+          <>
+            {emailSkeleton}
+            {dividerSkeleton}
+            {providerSkeleton}
+          </>
+        ) : (
+          <>
+            {providerSkeleton}
+            {dividerSkeleton}
+            {emailSkeleton}
+          </>
+        )}
       </div>
     );
   }
@@ -383,7 +420,7 @@ export function AuthOptionsPanel({
                 onClick={(e) => {
                   if (!shouldInterceptLink(e)) return;
                   e.preventDefault();
-                  onNavigate('/signup');
+                  onNavigate('/signup', { replace: true });
                 }}
                 className="underline min-h-[44px] inline-flex items-center hover:text-[var(--text-primary)]"
               >
@@ -407,7 +444,7 @@ export function AuthOptionsPanel({
               onClick={(e) => {
                 if (!shouldInterceptLink(e)) return;
                 e.preventDefault();
-                onNavigate('/login');
+                onNavigate('/login', { replace: true });
               }}
               className="underline min-h-[44px] inline-flex items-center hover:text-[var(--text-primary)]"
             >

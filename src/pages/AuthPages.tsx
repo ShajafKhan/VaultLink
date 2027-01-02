@@ -31,7 +31,7 @@ function readAuthErrorFromUrl(): string | null {
 interface AuthPageProps {
   user?: AuthUser | null;
   onAuthChange?: (user: AuthUser | null, providers?: AuthProvider[]) => void;
-  onNavigate: (path: string) => void;
+  onNavigate: (path: string, options?: { replace?: boolean }) => void;
 }
 
 function AuthModeSwitcher({
@@ -39,7 +39,7 @@ function AuthModeSwitcher({
   onNavigate,
 }: {
   mode: 'login' | 'signup';
-  onNavigate: (path: string) => void;
+  onNavigate: (path: string, options?: { replace?: boolean }) => void;
 }) {
   return (
     <nav
@@ -56,7 +56,7 @@ function AuthModeSwitcher({
         onClick={(e) => {
           if (!shouldInterceptLink(e)) return;
           e.preventDefault();
-          onNavigate('/login');
+          if (mode !== 'login') onNavigate('/login', { replace: true });
         }}
         className="btn-transition inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-[5px] text-sm font-medium whitespace-nowrap"
         style={
@@ -81,7 +81,7 @@ function AuthModeSwitcher({
         onClick={(e) => {
           if (!shouldInterceptLink(e)) return;
           e.preventDefault();
-          onNavigate('/signup');
+          if (mode !== 'signup') onNavigate('/signup', { replace: true });
         }}
         className="btn-transition inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-[5px] text-sm font-medium whitespace-nowrap"
         style={
@@ -116,7 +116,7 @@ export function LoginPage({ user = null, onAuthChange, onNavigate }: AuthPagePro
 
   function handleSignedIn(nextUser: AuthUser, linkedProviders?: AuthProvider[]) {
     onAuthChange?.(nextUser, linkedProviders);
-    onNavigate('/dashboard');
+    onNavigate('/dashboard', { replace: true });
   }
 
   return (
@@ -191,7 +191,7 @@ export function LoginPage({ user = null, onAuthChange, onNavigate }: AuthPagePro
               onClick={(e) => {
                 if (!shouldInterceptLink(e)) return;
                 e.preventDefault();
-                onNavigate('/signup');
+                onNavigate('/signup', { replace: true });
               }}
               className="font-medium underline underline-offset-4 hover:opacity-80"
               style={{ color: 'var(--text-primary)' }}
@@ -245,10 +245,16 @@ export function LoginPage({ user = null, onAuthChange, onNavigate }: AuthPagePro
 export function SignupPage({ user = null, onAuthChange, onNavigate }: AuthPageProps) {
   const { breadcrumbs } = getRouteMeta({ page: 'signup' });
   const providers = useAuthProviderConfig();
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const err = readAuthErrorFromUrl();
+    if (err) setAuthNotice(err);
+  }, []);
 
   function handleSignedIn(nextUser: AuthUser, linkedProviders?: AuthProvider[]) {
     onAuthChange?.(nextUser, linkedProviders);
-    onNavigate('/dashboard');
+    onNavigate('/dashboard', { replace: true });
   }
 
   return (
@@ -299,6 +305,8 @@ export function SignupPage({ user = null, onAuthChange, onNavigate }: AuthPagePr
             <AuthOptionsPanel
               mode="signup"
               providers={providers}
+              notice={authNotice}
+              onNoticeChange={setAuthNotice}
               onSignedIn={handleSignedIn}
               onNavigate={onNavigate}
               showSecondaryLinks={false}
@@ -321,7 +329,7 @@ export function SignupPage({ user = null, onAuthChange, onNavigate }: AuthPagePr
               onClick={(e) => {
                 if (!shouldInterceptLink(e)) return;
                 e.preventDefault();
-                onNavigate('/login');
+                onNavigate('/login', { replace: true });
               }}
               className="font-medium underline underline-offset-4 hover:opacity-80"
               style={{ color: 'var(--text-primary)' }}

@@ -174,11 +174,15 @@ function updateHeadMeta(route: AppRoute) {
   syncStructuredData(route);
 }
 
+export interface NavigateOptions {
+  replace?: boolean;
+}
+
 export interface AppShellProps {
   route: AppRoute;
   theme: Theme;
   isSignedIn?: boolean;
-  onNavigate: (path: string) => void;
+  onNavigate: (path: string, options?: NavigateOptions) => void;
   onToggleTheme: () => void;
   children: ReactNode;
 }
@@ -248,19 +252,27 @@ export function AppShell({
                 New Vault
               </a>
               <a
-                href="/dashboard"
+                href={isSignedIn ? '/dashboard' : '/login'}
                 onClick={(e) => {
                   if (!shouldInterceptLink(e)) return;
                   e.preventDefault();
-                  onNavigate('/dashboard');
+                  onNavigate(isSignedIn ? '/dashboard' : '/login');
                 }}
-                aria-current={route.page === 'dashboard' ? 'page' : undefined}
+                aria-current={
+                  route.page === 'dashboard' || route.page === 'login' || route.page === 'signup'
+                    ? 'page'
+                    : undefined
+                }
                 className={`btn-transition whitespace-nowrap shrink-0 min-h-[44px] inline-flex items-center ${
-                  route.page === 'dashboard' ? 'nav-link-active font-medium' : 'hover:underline'
+                  route.page === 'dashboard' || route.page === 'login' || route.page === 'signup'
+                    ? 'nav-link-active font-medium'
+                    : 'hover:underline'
                 }`}
                 style={{
                   color:
-                    route.page === 'dashboard' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    route.page === 'dashboard' || route.page === 'login' || route.page === 'signup'
+                      ? 'var(--text-primary)'
+                      : 'var(--text-secondary)',
                 }}
               >
                 {isSignedIn ? 'Dashboard' : 'Sign up / Log in'}
@@ -459,11 +471,18 @@ export function App({ initialPath }: AppProps = {}) {
     updateHeadMeta(matchRoute(pathname));
   }, [pathname]);
 
-  const navigate = useCallback((nextPath: string) => {
+  const navigate = useCallback((nextPath: string, options?: NavigateOptions) => {
     const target = normalizePathname(nextPath);
-    if (typeof window !== 'undefined' && window.location.pathname !== target) {
+    if (typeof window === 'undefined') return;
+    const isSamePath = window.location.pathname === target;
+    if (isSamePath && !window.location.search && !window.location.hash) return;
+    if (options?.replace || isSamePath) {
+      window.history.replaceState(null, '', target);
+    } else {
       window.history.pushState(null, '', target);
-      setPathname(target);
+    }
+    setPathname(target);
+    if (!isSamePath) {
       window.scrollTo({ top: 0 });
     }
   }, []);
@@ -486,6 +505,69 @@ export function App({ initialPath }: AppProps = {}) {
     applyTheme(next);
   }
 
+  const suspenseFallback =
+    route.page === 'login' || route.page === 'signup' ? (
+      <div className="max-w-[440px] mx-auto space-y-5 py-2 sm:py-6" aria-busy="true">
+        <p role="status" className="sr-only">
+          Loading page...
+        </p>
+        <div
+          className="border rounded-[12px] overflow-hidden"
+          style={{
+            borderColor: 'var(--border-hairline)',
+            backgroundColor: 'var(--bg-surface)',
+          }}
+        >
+          <div className="px-6 sm:px-8 pt-7 pb-7 space-y-6">
+            <div className="flex flex-col items-center space-y-3">
+              <Skeleton className="h-[54px] w-[212px]" />
+              <Skeleton className="h-4 w-64 max-w-full" />
+            </div>
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <Skeleton className="h-4 w-28" />
+                <Skeleton className="h-11 w-full" />
+              </div>
+              <Skeleton className="h-12 w-full" />
+              <Skeleton className="h-4 w-10 mx-auto" />
+              <Skeleton className="h-11 w-full" />
+              <Skeleton className="h-11 w-full" />
+            </div>
+          </div>
+          <div
+            className="border-t px-6 py-4"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              borderColor: 'var(--border-hairline)',
+            }}
+          >
+            <Skeleton className="h-4 w-48 mx-auto" />
+          </div>
+        </div>
+      </div>
+    ) : route.page === 'dashboard' ? (
+      <div className="space-y-6" aria-busy="true">
+        <p role="status" className="sr-only">
+          Loading page...
+        </p>
+        <div className="space-y-2.5">
+          <Skeleton className="h-4 w-28" />
+          <Skeleton className="h-8 w-44" />
+        </div>
+        <Skeleton className="h-12 w-full" />
+        <Skeleton className="h-12 w-full" />
+      </div>
+    ) : (
+      <div className="max-w-[520px] space-y-5" aria-busy="true">
+        <p role="status" className="sr-only">
+          Loading page...
+        </p>
+        <Skeleton className="h-8 w-56" />
+        <Skeleton className="h-4 w-80 max-w-full" />
+        <Skeleton className="h-11 w-40" />
+      </div>
+    );
+
   return (
     <AppShell
       route={route}
@@ -497,18 +579,7 @@ export function App({ initialPath }: AppProps = {}) {
       {route.page === 'home' ? (
         <HomePage onNavigate={navigate} />
       ) : (
-        <Suspense
-          fallback={
-            <div className="max-w-[520px] space-y-5" aria-busy="true">
-              <p role="status" className="sr-only">
-                Loading page...
-              </p>
-              <Skeleton className="h-8 w-56" />
-              <Skeleton className="h-4 w-80 max-w-full" />
-              <Skeleton className="h-11 w-40" />
-            </div>
-          }
-        >
+        <Suspense fallback={suspenseFallback}>
           {route.page === 'new' && <CreateVaultPage onNavigate={navigate} />}
           {route.page === 'vault' && <VaultPage vaultId={route.vaultId} onNavigate={navigate} />}
           {route.page === 'dashboard' && (
