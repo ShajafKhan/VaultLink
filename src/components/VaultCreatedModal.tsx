@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { formatDate } from '../crypto/engine';
+import { isNeverExpire } from '../shared/schemas';
 import { FeedbackModal } from './FeedbackModal';
 import { CheckIcon, ClockIcon, CopyIcon, DownloadIcon, ExternalLinkIcon, LinkIcon } from './Icons';
 import { Modal } from './Modal';
@@ -16,6 +17,7 @@ interface VaultCreatedModalProps {
 }
 
 function formatExpiry(iso: string): string {
+  if (isNeverExpire(iso)) return 'Never';
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return formatDate(iso);
   const hoursLeft = (ms - Date.now()) / (1000 * 60 * 60);
@@ -201,7 +203,9 @@ export function VaultCreatedModal({
                   ID: <span className="font-mono-tabular">{vaultId}</span>
                 </span>
                 <span aria-hidden="true">·</span>
-                <span className="tabular-nums">Expires {formatExpiry(expiresAt)}</span>
+                <span className="tabular-nums">
+                  {isNeverExpire(expiresAt) ? 'Never expires' : `Expires ${formatExpiry(expiresAt)}`}
+                </span>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -209,10 +213,12 @@ export function VaultCreatedModal({
                   <DownloadIcon className="w-3.5 h-3.5" />
                   Save Receipt (.txt)
                 </Button>
-                <Button variant="outline" size="sm" onClick={handleDownloadReminder}>
-                  <ClockIcon className="w-3.5 h-3.5" />
-                  Expiry Reminder (.ics)
-                </Button>
+                {!isNeverExpire(expiresAt) && (
+                  <Button variant="outline" size="sm" onClick={handleDownloadReminder}>
+                    <ClockIcon className="w-3.5 h-3.5" />
+                    Expiry Reminder (.ics)
+                  </Button>
+                )}
               </div>
             </div>
           </div>

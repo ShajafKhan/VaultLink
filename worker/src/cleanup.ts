@@ -36,6 +36,7 @@ export async function purgeVault(env: Env, vaultId: string): Promise<boolean> {
 
   await deleteVaultBlobsFromR2(env.VAULT_BUCKET, vaultId, fileIds);
   await env.DB.batch([
+    env.DB.prepare('DELETE FROM vault_access_grants WHERE vault_id = ?').bind(vaultId),
     env.DB.prepare('DELETE FROM blob_tokens WHERE vault_id = ?').bind(vaultId),
     env.DB.prepare('DELETE FROM files WHERE vault_id = ?').bind(vaultId),
     env.DB.prepare('DELETE FROM vaults WHERE id = ?').bind(vaultId),

@@ -8,6 +8,7 @@ import {
   CANARY_VALUE,
   MAX_ENCRYPTED_FILE_BYTES,
   MAX_MANIFEST_BYTES,
+  NEVER_EXPIRE_ISO,
 } from '../src/shared/schemas';
 import type { Env } from '../worker/src/env';
 import worker from '../worker/src/index';
@@ -23,6 +24,7 @@ interface VaultRec {
   total_bytes: number;
   expires_at: string;
   created_at: string;
+  access_mode: string;
 }
 
 interface UserRec {
@@ -64,6 +66,7 @@ interface TokenRec {
 
 function createMockEnv(options?: { failNextManifestPut?: boolean; envOverrides?: Partial<Env> }) {
   const vaults = new Map<string, VaultRec>();
+  const accessGrants = new Map<string, Set<string>>();
   const users = new Map<string, UserRec>();
   const identities = new Map<
     string,
@@ -204,7 +207,7 @@ function createMockEnv(options?: { failNextManifestPut?: boolean; envOverrides?:
       }
 
       if (normalized.startsWith('INSERT INTO vaults')) {
-        const [id, owner_user_id, salt, manifest_iv, edit_token_hash, expires_at, created_at] = params as [
+        const [id, owner_user_id, salt, manifest_iv, edit_token_hash, expires_at, created_at, access_mode] = params as [
           string,
           string | null,
           string,
@@ -212,6 +215,7 @@ function createMockEnv(options?: { failNextManifestPut?: boolean; envOverrides?:
           string,
           string,
           string,
+          string | undefined,
         ];
         vaults.set(id, {
           id,
@@ -224,7 +228,32 @@ function createMockEnv(options?: { failNextManifestPut?: boolean; envOverrides?:
           total_bytes: 0,
           expires_at,
           created_at,
+          access_mode: access_mode ?? 'guest',
         });
+        return { success: true, meta: { changes: 1 } } as D1Result;
+      }
+
+      if (normalized.startsWith('UPDATE vaults SET access_mode = ? WHERE id = ? AND owner_user_id = ?')) {
+        const [nextMode, id, ownerId] = params as [string, string, string];
+        const rec = vaults.get(id);
+        if (rec && rec.owner_user_id === ownerId) {
+          rec.access_mode = nextMode;
+          return { success: true, meta: { changes: 1 } } as D1Result;
+        }
+        return { success: true, meta: { changes: 0 } } as D1Result;
+      }
+
+      if (normalized.startsWith('DELETE FROM vault_access_grants WHERE vault_id = ?')) {
+        const [vaultId] = params as [string];
+        const existed = accessGrants.delete(vaultId);
+        return { success: true, meta: { changes: existed ? 1 : 0 } } as D1Result;
+      }
+
+      if (normalized.startsWith('INSERT INTO vault_access_grants')) {
+        const [vaultId, email] = params as [string, string];
+        const set = accessGrants.get(vaultId) ?? new Set<string>();
+        set.add(email.toLowerCase());
+        accessGrants.set(vaultId, set);
         return { success: true, meta: { changes: 1 } } as D1Result;
       }
 
@@ -415,6 +444,23 @@ function createMockEnv(options?: { failNextManifestPut?: boolean; envOverrides?:
         const u = users.get(s.user_id);
         return u ? ({ id: u.id, email: u.email, created_at: u.created_at } as T) : null;
       }
+      if (normalized.startsWith('SELECT email FROM vault_access_grants WHERE vault_id = ? AND LOWER(email) = LOWER(?)')) {
+        const [vaultId, email] = params as [string, string];
+        const set = accessGrants.get(vaultId);
+        return set && set.has(email.toLowerCase()) ? ({ email: email.toLowerCase() } as T) : null;
+      }
+      if (normalized.startsWith('SELECT id, owner_user_id, total_bytes, manifest_version, manifest_ready, expires_at, created_at, access_mode FROM vaults WHERE id = ?')) {
+        const [id] = params as [string];
+        const rec = vaults.get(id);
+        return rec ? ({ ...rec } as T) : null;
+      }
+      if (normalized.startsWith('SELECT id, owner_user_id, expires_at, access_mode FROM vaults WHERE id = ?')) {
+        const [id] = params as [string];
+        const rec = vaults.get(id);
+        return rec
+          ? ({ id: rec.id, owner_user_id: rec.owner_user_id, expires_at: rec.expires_at, access_mode: rec.access_mode } as T)
+          : null;
+      }
       if (normalized.startsWith('SELECT id, owner_user_id, edit_token_hash, total_bytes')) {
         const [id] = params as [string];
         const rec = vaults.get(id);
@@ -472,7 +518,18 @@ function createMockEnv(options?: { failNextManifestPut?: boolean; envOverrides?:
           meta: { changes: 0 },
         } as D1Result<T>;
       }
-      if (normalized.startsWith('SELECT id, total_bytes, manifest_version, manifest_ready, expires_at, created_at FROM vaults WHERE owner_user_id = ?')) {
+      if (normalized.startsWith('SELECT vault_id, email FROM vault_access_grants WHERE vault_id IN')) {
+        const idSet = new Set(params as string[]);
+        const rows: Array<{ vault_id: string; email: string }> = [];
+        for (const [vid, emails] of accessGrants.entries()) {
+          if (!idSet.has(vid)) continue;
+          for (const email of [...emails].sort()) {
+            rows.push({ vault_id: vid, email });
+          }
+        }
+        return { success: true, results: rows as T[], meta: { changes: 0 } } as D1Result<T>;
+      }
+      if (normalized.startsWith('SELECT id, total_bytes, manifest_version, manifest_ready, expires_at, created_at, access_mode FROM vaults WHERE owner_user_id = ?')) {
         const [ownerId, nowIso] = params as [string, string];
         const rows = [...vaults.values()]
           .filter((v) => v.owner_user_id === ownerId && v.expires_at > nowIso)
@@ -484,6 +541,7 @@ function createMockEnv(options?: { failNextManifestPut?: boolean; envOverrides?:
             manifest_ready: v.manifest_ready,
             expires_at: v.expires_at,
             created_at: v.created_at,
+            access_mode: v.access_mode,
           }));
         return { success: true, results: rows as T[], meta: { changes: 0 } } as D1Result<T>;
       }
@@ -1253,5 +1311,185 @@ describe('Cloudflare Worker hardening', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it('enforces guest/account/owner access modes, email grants, custom expiration, and neverExpire', async () => {
+    const mock = createMockEnv();
+    const { sha256Hex } = await import('../worker/src/crypto');
+
+    const createSession = async (userId: string, email: string) => {
+      mock.users.set(userId, {
+        id: userId,
+        google_sub: `google:${userId}`,
+        email,
+        created_at: new Date().toISOString(),
+      });
+      const rawToken = `tok_${userId}_${'a'.repeat(24)}`;
+      const hash = await sha256Hex(rawToken);
+      mock.sessions.set(hash, {
+        id: hash,
+        user_id: userId,
+        expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+      });
+      return `vl_session=${rawToken}`;
+    };
+
+    const ownerCookie = await createSession('user_owner', 'owner@example.com');
+    const invitedCookie = await createSession('user_invited', 'invited@example.com');
+    const strangerCookie = await createSession('user_stranger', 'stranger@example.com');
+
+    const salt = generateSaltBase64();
+    const { encryptionKey, editTokenHashHex } = await deriveVaultKeys('correct horse battery', salt);
+    const enc = await encryptManifest(encryptionKey, {
+      version: 1,
+      canary: CANARY_VALUE,
+      vaultName: 'Private Docs',
+      files: [],
+    });
+
+    // Reject creating account-restricted vault when signed out
+    const unauthCreate = await worker.fetch(
+      new Request('https://vaultlink-api.example/api/vaults', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.50' },
+        body: JSON.stringify({
+          salt,
+          manifestIv: enc.ivBase64,
+          editTokenHash: editTokenHashHex,
+          ttlDays: 7,
+          accessMode: 'account',
+        }),
+      }),
+      mock.env
+    );
+    expect(unauthCreate.status).toBe(401);
+
+    // Reject custom expiration beyond 360 days
+    const tooFar = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+    const badExpiryRes = await worker.fetch(
+      new Request('https://vaultlink-api.example/api/vaults', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: ownerCookie,
+          'CF-Connecting-IP': '203.0.113.50',
+        },
+        body: JSON.stringify({
+          salt,
+          manifestIv: enc.ivBase64,
+          editTokenHash: editTokenHashHex,
+          expiresAt: tooFar,
+        }),
+      }),
+      mock.env
+    );
+    expect(badExpiryRes.status).toBe(400);
+
+    // Create owner-only vault with invited email and neverExpire: true
+    const createRes = await worker.fetch(
+      new Request('https://vaultlink-api.example/api/vaults', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: ownerCookie,
+          'CF-Connecting-IP': '203.0.113.50',
+        },
+        body: JSON.stringify({
+          salt,
+          manifestIv: enc.ivBase64,
+          editTokenHash: editTokenHashHex,
+          neverExpire: true,
+          accessMode: 'owner',
+          allowedEmails: ['Invited@Example.com'],
+        }),
+      }),
+      mock.env
+    );
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as {
+      vaultId: string;
+      manifestUploadUrl: string;
+      expiresAt: string;
+      accessMode: string;
+    };
+    expect(created.expiresAt).toBe(NEVER_EXPIRE_ISO);
+    expect(created.accessMode).toBe('owner');
+
+    const uploadRes = await worker.fetch(
+      new Request(`https://vaultlink-api.example${created.manifestUploadUrl}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream', 'CF-Connecting-IP': '203.0.113.50' },
+        body: enc.ciphertext,
+      }),
+      mock.env
+    );
+    expect(uploadRes.status).toBe(200);
+
+    const accessReq = (cookie?: string) =>
+      worker.fetch(
+        new Request(`https://vaultlink-api.example/api/vaults/${created.vaultId}/access`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'CF-Connecting-IP': '203.0.113.50',
+            ...(cookie ? { Cookie: cookie } : {}),
+          },
+          body: JSON.stringify({}),
+        }),
+        mock.env
+      );
+
+    // Guest -> 401, Stranger -> 403, Invited -> 200, Owner -> 200
+    expect((await accessReq()).status).toBe(401);
+    expect((await accessReq(strangerCookie)).status).toBe(403);
+    expect((await accessReq(invitedCookie)).status).toBe(200);
+    expect((await accessReq(ownerCookie)).status).toBe(200);
+
+    // Non-owner cannot change access mode
+    const badPatch = await worker.fetch(
+      new Request(`https://vaultlink-api.example/api/dashboard/vaults/${created.vaultId}/access`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: strangerCookie,
+          'CF-Connecting-IP': '203.0.113.50',
+        },
+        body: JSON.stringify({ accessMode: 'guest', allowedEmails: [] }),
+      }),
+      mock.env
+    );
+    expect(badPatch.status).toBe(403);
+
+    // Owner switches mode to 'account' -> stranger allowed, guest still 401
+    const patchRes = await worker.fetch(
+      new Request(`https://vaultlink-api.example/api/dashboard/vaults/${created.vaultId}/access`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: ownerCookie,
+          'CF-Connecting-IP': '203.0.113.50',
+        },
+        body: JSON.stringify({ accessMode: 'account', allowedEmails: [] }),
+      }),
+      mock.env
+    );
+    expect(patchRes.status).toBe(200);
+    expect((await accessReq()).status).toBe(401);
+    expect((await accessReq(strangerCookie)).status).toBe(200);
+
+    // Dashboard returns accessMode and never-expiring vault
+    const dashRes = await worker.fetch(
+      new Request('https://vaultlink-api.example/api/dashboard/vaults', {
+        headers: { Cookie: ownerCookie, 'CF-Connecting-IP': '203.0.113.50' },
+      }),
+      mock.env
+    );
+    expect(dashRes.status).toBe(200);
+    const dashBody = (await dashRes.json()) as {
+      vaults: Array<{ vaultId: string; accessMode: string; expiresAt: string }>;
+    };
+    const found = dashBody.vaults.find((v) => v.vaultId === created.vaultId);
+    expect(found?.accessMode).toBe('account');
+    expect(found?.expiresAt).toBe(NEVER_EXPIRE_ISO);
   });
 });

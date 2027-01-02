@@ -4,13 +4,17 @@ import {
   createVaultRequestSchema,
   emailMagicLinkRequestSchema,
   FILE_ID_REGEX,
+  MAX_CUSTOM_TTL_DAYS,
   MAX_ENCRYPTED_FILE_BYTES,
   MAX_FILE_BYTES,
   MAX_MANIFEST_BYTES,
   MAX_VAULT_BYTES,
+  NEVER_EXPIRE_ISO,
   passkeyLabelSchema,
   presignFileRequestSchema,
   reportVaultRequestSchema,
+  updateVaultAccessRequestSchema,
+  type VaultAccessMode,
   VAULT_ID_REGEX,
 } from '../../src/shared/schemas';
 import {
@@ -78,6 +82,7 @@ interface VaultRow {
   total_bytes: number;
   expires_at: string;
   created_at: string;
+  access_mode?: string;
 }
 
 interface FileRow {
@@ -102,6 +107,56 @@ interface BlobTokenRow {
   is_initial_manifest: number;
   used: number;
   expires_at_ms: number;
+}
+
+function normalizeAccessMode(raw: string | undefined | null): VaultAccessMode {
+  if (raw === 'account' || raw === 'owner') return raw;
+  return 'guest';
+}
+
+async function checkVaultReadAccess(
+  request: Request,
+  env: Env,
+  vault: { id: string; owner_user_id?: string | null; access_mode?: string | null }
+): Promise<
+  | { ok: true }
+  | { ok: false; status: 401 | 403; typeSlug: string; title: string; detail: string }
+> {
+  const mode = normalizeAccessMode(vault.access_mode);
+  if (mode === 'guest') {
+    return { ok: true };
+  }
+  const user = await getAuthenticatedUser(request, env);
+  if (!user) {
+    return {
+      ok: false,
+      status: 401,
+      typeSlug: 'auth-required',
+      title: 'Sign-in required',
+      detail: 'Sign in to a VaultLink account to access this vault.',
+    };
+  }
+  if (mode === 'account') {
+    return { ok: true };
+  }
+  if (!vault.owner_user_id || vault.owner_user_id === user.id) {
+    return { ok: true };
+  }
+  const grant = await env.DB.prepare(
+    'SELECT email FROM vault_access_grants WHERE vault_id = ? AND LOWER(email) = LOWER(?)'
+  )
+    .bind(vault.id, user.email)
+    .first<{ email: string }>();
+  if (grant) {
+    return { ok: true };
+  }
+  return {
+    ok: false,
+    status: 403,
+    typeSlug: 'access-restricted',
+    title: 'Access restricted',
+    detail: 'This vault is restricted to the owner and invited accounts.',
+  };
 }
 
 function redactPath(rawPath: string): string {
@@ -155,7 +210,7 @@ function baseSecurityHeaders(env: Env, requestId: string, origin: string | null)
     headers.set('Access-Control-Allow-Origin', allowedOrigin);
     headers.set('Access-Control-Allow-Credentials', 'true');
     headers.set('Vary', 'Origin');
-    headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     headers.set('Access-Control-Allow-Headers', 'Content-Type, X-Edit-Token, Authorization');
     headers.set('Access-Control-Max-Age', '600');
   }
@@ -1040,7 +1095,7 @@ async function handleRequest(
     const rows =
       (
         await env.DB.prepare(
-          `SELECT id, total_bytes, manifest_version, manifest_ready, expires_at, created_at
+          `SELECT id, total_bytes, manifest_version, manifest_ready, expires_at, created_at, access_mode
            FROM vaults
            WHERE owner_user_id = ? AND expires_at > ?
            ORDER BY created_at DESC
@@ -1054,8 +1109,28 @@ async function handleRequest(
             manifest_ready: number;
             expires_at: string;
             created_at: string;
+            access_mode?: string;
           }>()
       ).results ?? [];
+
+    const grantsByVault = new Map<string, string[]>();
+    if (rows.length > 0) {
+      const ownerVaultIds = rows.map((r) => r.id);
+      const placeholders = ownerVaultIds.map(() => '?').join(',');
+      const grantRows =
+        (
+          await env.DB.prepare(
+            `SELECT vault_id, email FROM vault_access_grants WHERE vault_id IN (${placeholders}) ORDER BY email ASC`
+          )
+            .bind(...ownerVaultIds)
+            .all<{ vault_id: string; email: string }>()
+        ).results ?? [];
+      for (const g of grantRows) {
+        const list = grantsByVault.get(g.vault_id) ?? [];
+        list.push(g.email);
+        grantsByVault.set(g.vault_id, list);
+      }
+    }
 
     return jsonResponse(
       {
@@ -1066,7 +1141,170 @@ async function handleRequest(
           manifestReady: row.manifest_ready === 1,
           expiresAt: row.expires_at,
           createdAt: row.created_at,
+          accessMode: normalizeAccessMode(row.access_mode),
+          allowedEmails: grantsByVault.get(row.id) ?? [],
         })),
+      },
+      200,
+      headers
+    );
+  }
+
+  // PATCH /api/dashboard/vaults/:id/access
+  const updateAccessMatch = pathname.match(/^\/api\/dashboard\/vaults\/([^/]+)\/access$/);
+  if (method === 'PATCH' && updateAccessMatch) {
+    if (!(await checkRateLimit(env, `vault-access-cfg:${ip}`, 60, 15 * 60 * 1000))) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        429,
+        'rate-limited',
+        'Too many requests',
+        'Please wait before updating access settings again.'
+      );
+    }
+
+    const allowed = resolveAllowedOrigin(env);
+    if (allowed && origin && origin !== allowed) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        403,
+        'forbidden',
+        'Invalid origin',
+        'Cross-site access update rejected.'
+      );
+    }
+
+    const user = await getAuthenticatedUser(request, env);
+    if (!user) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        401,
+        'unauthorized',
+        'Authentication required',
+        'Sign in to update vault access settings.'
+      );
+    }
+
+    const vaultId = safeDecodeURIComponent(updateAccessMatch[1]);
+    if (!VAULT_ID_REGEX.test(vaultId)) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'vault-not-found',
+        'Vault not found',
+        'No vault exists at this address.'
+      );
+    }
+
+    const bodyRes = await parseJsonBody(request);
+    if (!bodyRes.ok) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        bodyRes.status,
+        bodyRes.status === 413 ? 'payload-too-large' : 'invalid-json',
+        bodyRes.title,
+        bodyRes.detail
+      );
+    }
+
+    const parsed = updateVaultAccessRequestSchema.safeParse(bodyRes.data);
+    if (!parsed.success) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        400,
+        'invalid-request',
+        'Invalid access settings',
+        parsed.error.issues[0]?.message ?? 'Request body failed validation.'
+      );
+    }
+
+    const vault = await env.DB.prepare(
+      `SELECT id, owner_user_id, total_bytes, manifest_version, manifest_ready, expires_at, created_at, access_mode
+       FROM vaults
+       WHERE id = ?`
+    )
+      .bind(vaultId)
+      .first<{
+        id: string;
+        owner_user_id: string | null;
+        total_bytes: number;
+        manifest_version: number;
+        manifest_ready: number;
+        expires_at: string;
+        created_at: string;
+        access_mode?: string;
+      }>();
+
+    if (!vault || isExpired(vault.expires_at)) {
+      if (vault) await purgeVault(env, vault.id);
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        404,
+        'vault-not-found',
+        'Vault not found',
+        'This vault does not exist, was deleted, or has expired.'
+      );
+    }
+
+    if (vault.owner_user_id !== user.id) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        403,
+        'forbidden',
+        'Forbidden',
+        'Only the vault owner can change access settings.'
+      );
+    }
+
+    const nextMode = parsed.data.accessMode;
+    const dedupedEmails =
+      nextMode === 'owner'
+        ? Array.from(new Set(parsed.data.allowedEmails.map((e) => e.trim().toLowerCase())))
+        : [];
+    const nowIso = new Date().toISOString();
+
+    await env.DB.batch([
+      env.DB.prepare('UPDATE vaults SET access_mode = ? WHERE id = ? AND owner_user_id = ?').bind(
+        nextMode,
+        vault.id,
+        user.id
+      ),
+      env.DB.prepare('DELETE FROM vault_access_grants WHERE vault_id = ?').bind(vault.id),
+      ...dedupedEmails.map((email) =>
+        env.DB.prepare(
+          'INSERT INTO vault_access_grants (vault_id, email, created_at) VALUES (?, ?, ?)'
+        ).bind(vault.id, email, nowIso)
+      ),
+    ]);
+
+    return jsonResponse(
+      {
+        vault: {
+          vaultId: vault.id,
+          totalBytes: vault.total_bytes,
+          manifestVersion: vault.manifest_version,
+          manifestReady: vault.manifest_ready === 1,
+          expiresAt: vault.expires_at,
+          createdAt: vault.created_at,
+          accessMode: nextMode,
+          allowedEmails: dedupedEmails,
+        },
       },
       200,
       headers
@@ -1738,15 +1976,55 @@ async function handleRequest(
     }
 
     const authUser = await getAuthenticatedUser(request, env);
+    const accessMode = normalizeAccessMode(parsed.data.accessMode);
+    if (accessMode !== 'guest' && !authUser) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        401,
+        'unauthorized',
+        'Sign-in required',
+        'Sign in to create a vault with account-restricted access.'
+      );
+    }
+
     const nowMs = Date.now();
     const createdAt = new Date(nowMs).toISOString();
-    const expiresAt = new Date(nowMs + parsed.data.ttlDays * DAY_MS).toISOString();
+    let expiresAt: string;
+    if (parsed.data.neverExpire === true) {
+      expiresAt = NEVER_EXPIRE_ISO;
+    } else if (parsed.data.expiresAt) {
+      const targetMs = Date.parse(parsed.data.expiresAt);
+      const minMs = nowMs + 5 * 60 * 1000;
+      const maxMs = nowMs + MAX_CUSTOM_TTL_DAYS * DAY_MS + 15 * 60 * 1000;
+      if (Number.isNaN(targetMs) || targetMs < minMs || targetMs > maxMs) {
+        return problemResponse(
+          request,
+          headers,
+          requestId,
+          400,
+          'invalid-expiration',
+          'Invalid expiration date',
+          `Custom expiration must be between 5 minutes and ${MAX_CUSTOM_TTL_DAYS} days from now.`
+        );
+      }
+      expiresAt = new Date(targetMs).toISOString();
+    } else {
+      const ttlDays = parsed.data.ttlDays ?? 30;
+      expiresAt = new Date(nowMs + ttlDays * DAY_MS).toISOString();
+    }
+
+    const dedupedEmails =
+      accessMode === 'owner'
+        ? Array.from(new Set((parsed.data.allowedEmails ?? []).map((e) => e.trim().toLowerCase())))
+        : [];
     const uploadToken = generateOpaqueToken();
 
     await env.DB.batch([
       env.DB.prepare(
-        `INSERT INTO vaults (id, owner_user_id, salt, manifest_iv, manifest_version, manifest_ready, edit_token_hash, total_bytes, expires_at, created_at)
-         VALUES (?, ?, ?, ?, 1, 0, ?, 0, ?, ?)`
+        `INSERT INTO vaults (id, owner_user_id, salt, manifest_iv, manifest_version, manifest_ready, edit_token_hash, total_bytes, expires_at, created_at, access_mode)
+         VALUES (?, ?, ?, ?, 1, 0, ?, 0, ?, ?, ?)`
       ).bind(
         vaultId,
         authUser?.id ?? null,
@@ -1754,12 +2032,18 @@ async function handleRequest(
         parsed.data.manifestIv,
         parsed.data.editTokenHash.toLowerCase(),
         expiresAt,
-        createdAt
+        createdAt,
+        accessMode
       ),
       env.DB.prepare(
         `INSERT INTO blob_tokens (token, mode, kind, vault_id, manifest_iv, is_initial_manifest, used, expires_at_ms)
          VALUES (?, 'upload', 'manifest', ?, ?, 1, 0, ?)`
       ).bind(uploadToken, vaultId, parsed.data.manifestIv, nowMs + TOKEN_TTL_MS),
+      ...dedupedEmails.map((email) =>
+        env.DB.prepare(
+          'INSERT INTO vault_access_grants (vault_id, email, created_at) VALUES (?, ?, ?)'
+        ).bind(vaultId, email, createdAt)
+      ),
     ]);
 
     return jsonResponse(
@@ -1768,6 +2052,7 @@ async function handleRequest(
         manifestUploadUrl: `/api/blob/upload/${uploadToken}`,
         manifestVersion: 1,
         expiresAt,
+        accessMode,
       },
       201,
       headers
@@ -1856,6 +2141,19 @@ async function handleRequest(
       );
     }
 
+    const readAccess = await checkVaultReadAccess(request, env, vault);
+    if (!readAccess.ok) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        readAccess.status,
+        readAccess.typeSlug,
+        readAccess.title,
+        readAccess.detail
+      );
+    }
+
     if (vault.manifest_ready !== 1) {
       return problemResponse(
         request,
@@ -1899,6 +2197,7 @@ async function handleRequest(
         totalBytes: vault.total_bytes,
         expiresAt: vault.expires_at,
         createdAt: vault.created_at,
+        accessMode: normalizeAccessMode(vault.access_mode),
       },
       200,
       headers
@@ -2245,9 +2544,11 @@ async function handleRequest(
       );
     }
 
-    const vault = await env.DB.prepare('SELECT id, expires_at FROM vaults WHERE id = ?')
+    const vault = await env.DB.prepare(
+      'SELECT id, owner_user_id, expires_at, access_mode FROM vaults WHERE id = ?'
+    )
       .bind(vaultId)
-      .first<{ id: string; expires_at: string }>();
+      .first<{ id: string; owner_user_id: string | null; expires_at: string; access_mode?: string }>();
     if (!vault || isExpired(vault.expires_at)) {
       if (vault) await purgeVault(env, vault.id);
       return problemResponse(
@@ -2258,6 +2559,19 @@ async function handleRequest(
         'vault-not-found',
         'Vault not found',
         'This vault does not exist or has expired.'
+      );
+    }
+
+    const readAccess = await checkVaultReadAccess(request, env, vault);
+    if (!readAccess.ok) {
+      return problemResponse(
+        request,
+        headers,
+        requestId,
+        readAccess.status,
+        readAccess.typeSlug,
+        readAccess.title,
+        readAccess.detail
       );
     }
 

@@ -615,7 +615,8 @@ export async function createApp(options?: {
     }
 
     const now = new Date();
-    const expiresAt = new Date(now.getTime() + parsed.data.ttlDays * 24 * 60 * 60 * 1000).toISOString();
+    const ttlDays = parsed.data.ttlDays ?? 30;
+    const expiresAt = new Date(now.getTime() + ttlDays * 24 * 60 * 60 * 1000).toISOString();
 
     const vault: StoredVault = {
       id: vaultId,

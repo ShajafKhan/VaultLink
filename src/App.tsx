@@ -580,7 +580,9 @@ export function App({ initialPath }: AppProps = {}) {
         <HomePage onNavigate={navigate} />
       ) : (
         <Suspense fallback={suspenseFallback}>
-          {route.page === 'new' && <CreateVaultPage onNavigate={navigate} />}
+          {route.page === 'new' && (
+            <CreateVaultPage isSignedIn={user !== null} onNavigate={navigate} />
+          )}
           {route.page === 'vault' && <VaultPage vaultId={route.vaultId} onNavigate={navigate} />}
           {route.page === 'dashboard' && (
             <DashboardPage

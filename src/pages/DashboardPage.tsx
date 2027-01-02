@@ -10,6 +10,7 @@ import {
   linkVaultToAccount,
   listPasskeys,
   logout,
+  updateVaultAccess,
   verifyPasskeyRegistration,
 } from '../api/client';
 import { deriveVaultKeys } from '../crypto/engine';
@@ -27,6 +28,7 @@ import {
   KeyIcon,
   LinkIcon,
   RefreshIcon,
+  ShieldCheckIcon,
   TrashIcon,
 } from '../components/Icons';
 import { Modal } from '../components/Modal';
@@ -35,11 +37,17 @@ import { Badge } from '../components/ui/badge';
 import { Button, buttonVariants } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Skeleton } from '../components/ui/skeleton';
-import type {
-  AuthProvider,
-  AuthUser,
-  DashboardVaultSummary,
-  PasskeySummary,
+import {
+  allowedEmailSchema,
+  formatAccessModeLabel,
+  isNeverExpire,
+  MAX_ALLOWED_EMAILS,
+  VAULT_ACCESS_MODES,
+  type AuthProvider,
+  type AuthUser,
+  type DashboardVaultSummary,
+  type PasskeySummary,
+  type VaultAccessMode,
 } from '../shared/schemas';
 import { getRouteMeta } from '../shared/seo';
 import { extractVaultId } from '../shared/vaultUrl';
@@ -68,6 +76,7 @@ function formatBytes(bytes: number): string {
 }
 
 function formatDate(iso: string): string {
+  if (isNeverExpire(iso)) return 'Never';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleDateString(undefined, {
@@ -108,6 +117,12 @@ export function DashboardPage({
   const [showLinkPassphrase, setShowLinkPassphrase] = useState(false);
   const [linking, setLinking] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
+
+  const [accessTarget, setAccessTarget] = useState<DashboardVaultSummary | null>(null);
+  const [accessModeDraft, setAccessModeDraft] = useState<VaultAccessMode>('guest');
+  const [accessEmailsDraft, setAccessEmailsDraft] = useState('');
+  const [savingAccess, setSavingAccess] = useState(false);
+  const [accessError, setAccessError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -235,6 +250,70 @@ export function DashboardPage({
     setLinkError(null);
     setLinkPassphrase('');
   }, [linking]);
+
+  function openAccessModal(vault: DashboardVaultSummary) {
+    setAccessTarget(vault);
+    setAccessModeDraft(vault.accessMode ?? 'guest');
+    setAccessEmailsDraft((vault.allowedEmails ?? []).join(', '));
+    setAccessError(null);
+  }
+
+  const closeAccessModal = useCallback(() => {
+    if (savingAccess) return;
+    setAccessTarget(null);
+    setAccessError(null);
+  }, [savingAccess]);
+
+  async function handleSaveAccess(e: FormEvent) {
+    e.preventDefault();
+    if (!accessTarget || savingAccess) return;
+    let parsedEmails: string[] = [];
+    if (accessModeDraft === 'owner' && accessEmailsDraft.trim().length > 0) {
+      const rawEmails = accessEmailsDraft
+        .split(/[\s,;]+/)
+        .map((item) => item.trim())
+        .filter(Boolean);
+      if (rawEmails.length > MAX_ALLOWED_EMAILS) {
+        setAccessError(`You can invite up to ${MAX_ALLOWED_EMAILS} email addresses.`);
+        return;
+      }
+      const valid: string[] = [];
+      for (const candidate of rawEmails) {
+        const res = allowedEmailSchema.safeParse(candidate);
+        if (!res.success) {
+          setAccessError(`Invalid email address: ${candidate}`);
+          return;
+        }
+        valid.push(res.data);
+      }
+      parsedEmails = Array.from(new Set(valid));
+    }
+
+    setSavingAccess(true);
+    setAccessError(null);
+    setError(null);
+    try {
+      const { vault } = await updateVaultAccess(accessTarget.vaultId, {
+        accessMode: accessModeDraft,
+        allowedEmails: parsedEmails,
+      });
+      setVaults((prev) => prev.map((v) => (v.vaultId === vault.vaultId ? vault : v)));
+      setAccessTarget(null);
+      setStatusMessage(
+        `Updated access for ${vault.vaultId} to ${formatAccessModeLabel(vault.accessMode ?? 'guest')}.`
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onAuthChange?.(null, []);
+        setAccessTarget(null);
+        onNavigate('/login', { replace: true });
+      } else {
+        setAccessError(err instanceof Error ? err.message : 'Unable to update access settings.');
+      }
+    } finally {
+      setSavingAccess(false);
+    }
+  }
 
   async function handleLinkVaultSubmit(e: FormEvent) {
     e.preventDefault();
@@ -510,9 +589,14 @@ export function DashboardPage({
                       >
                         {vault.vaultId}
                       </a>
-                      <Badge variant={vault.manifestReady ? 'accent' : 'warning'}>
-                        {vault.manifestReady ? 'Ready' : 'Incomplete'}
-                      </Badge>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Badge variant="default">
+                          {formatAccessModeLabel(vault.accessMode ?? 'guest')}
+                        </Badge>
+                        <Badge variant={vault.manifestReady ? 'accent' : 'warning'}>
+                          {vault.manifestReady ? 'Ready' : 'Incomplete'}
+                        </Badge>
+                      </div>
                     </div>
                     <div
                       className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono-tabular"
@@ -522,12 +606,24 @@ export function DashboardPage({
                       <span aria-hidden="true">·</span>
                       <span>Created {formatDate(vault.createdAt)}</span>
                       <span aria-hidden="true">·</span>
-                      <span>Expires {formatDate(vault.expiresAt)}</span>
+                      <span>
+                        {isNeverExpire(vault.expiresAt) ? 'Never expires' : `Expires ${formatDate(vault.expiresAt)}`}
+                      </span>
                     </div>
                     <div
                       className="flex items-center justify-end gap-1 pt-1 border-t"
                       style={{ borderColor: 'var(--border-hairline)' }}
                     >
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => openAccessModal(vault)}
+                        aria-label={`Access settings for vault ${vault.vaultId}`}
+                        className="min-w-[44px] min-h-[44px]"
+                      >
+                        <ShieldCheckIcon className="w-4 h-4" />
+                      </Button>
                       <Button
                         type="button"
                         variant="ghost"
@@ -599,6 +695,9 @@ export function DashboardPage({
                         Status
                       </th>
                       <th scope="col" className="py-3 px-4 font-medium">
+                        Access
+                      </th>
+                      <th scope="col" className="py-3 px-4 font-medium">
                         Size
                       </th>
                       <th scope="col" className="py-3 px-4 font-medium">
@@ -638,6 +737,18 @@ export function DashboardPage({
                             {vault.manifestReady ? 'Ready' : 'Incomplete'}
                           </Badge>
                         </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => openAccessModal(vault)}
+                            className="inline-flex items-center gap-1.5 min-h-[44px] hover:underline cursor-pointer"
+                            aria-label={`Change access settings for vault ${vault.vaultId}`}
+                          >
+                            <Badge variant="default">
+                              {formatAccessModeLabel(vault.accessMode ?? 'guest')}
+                            </Badge>
+                          </button>
+                        </td>
                         <td
                           className="py-3 px-4 whitespace-nowrap font-mono tabular-nums"
                           style={{ color: 'var(--text-secondary)' }}
@@ -658,6 +769,16 @@ export function DashboardPage({
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap text-right">
                           <div className="inline-flex items-center gap-1">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => openAccessModal(vault)}
+                              aria-label={`Access settings for vault ${vault.vaultId}`}
+                              className="min-w-[44px] min-h-[44px]"
+                            >
+                              <ShieldCheckIcon className="w-4 h-4" />
+                            </Button>
                             <Button
                               type="button"
                               variant="ghost"
@@ -895,6 +1016,98 @@ export function DashboardPage({
             </Button>
             <Button type="submit" disabled={linking}>
               {linking ? 'Verifying...' : 'Link Vault'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={accessTarget !== null}
+        onClose={closeAccessModal}
+        title="Access settings"
+        description={
+          accessTarget
+            ? `Choose who can request encrypted files from ${accessTarget.vaultId}. The passphrase is always required to decrypt locally.`
+            : undefined
+        }
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={(e) => void handleSaveAccess(e)} noValidate className="space-y-4">
+          <div className="space-y-2">
+            <span className="block text-sm font-medium" id="dashboard-access-mode-label">
+              Who can access
+            </span>
+            <div
+              role="radiogroup"
+              aria-labelledby="dashboard-access-mode-label"
+              className="grid grid-cols-3 gap-2"
+            >
+              {VAULT_ACCESS_MODES.map((mode) => {
+                const active = accessModeDraft === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    disabled={savingAccess}
+                    onClick={() => {
+                      setAccessModeDraft(mode);
+                      if (accessError) setAccessError(null);
+                    }}
+                    className="btn-transition min-h-[44px] px-2 radius-token border text-xs font-medium whitespace-nowrap cursor-pointer"
+                    style={{
+                      backgroundColor: active ? 'var(--bg-subtle)' : 'var(--bg-surface)',
+                      borderColor: active ? 'var(--accent-primary)' : 'var(--border-hairline)',
+                      color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {formatAccessModeLabel(mode)}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              {accessModeDraft === 'guest' && 'Anyone with the link and passphrase can access this vault.'}
+              {accessModeDraft === 'account' && 'Viewers must sign in to a VaultLink account before entering the passphrase.'}
+              {accessModeDraft === 'owner' && 'Only your account and the invited emails below can access this vault.'}
+            </p>
+          </div>
+
+          {accessModeDraft === 'owner' && (
+            <div className="space-y-1.5">
+              <label htmlFor="dashboard-allowed-emails" className="block text-sm font-medium">
+                Invited emails <span className="font-normal text-xs" style={{ color: 'var(--text-muted)' }}>(optional, comma-separated)</span>
+              </label>
+              <Input
+                id="dashboard-allowed-emails"
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                value={accessEmailsDraft}
+                disabled={savingAccess}
+                onChange={(e) => {
+                  setAccessEmailsDraft(e.target.value);
+                  if (accessError) setAccessError(null);
+                }}
+                placeholder="alice@example.com, bob@example.com"
+                className="text-xs"
+              />
+            </div>
+          )}
+
+          {accessError && (
+            <p className="text-xs" role="alert" style={{ color: 'var(--status-danger)' }}>
+              {accessError}
+            </p>
+          )}
+
+          <div className="flex items-center justify-end gap-3 pt-2">
+            <Button type="button" variant="outline" onClick={closeAccessModal} disabled={savingAccess}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={savingAccess}>
+              {savingAccess ? 'Saving...' : 'Save Access'}
             </Button>
           </div>
         </form>

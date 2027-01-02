@@ -21,20 +21,26 @@ import {
 } from '../crypto/engine';
 import {
   ALLOWED_TTL_DAYS,
+  allowedEmailSchema,
   CANARY_VALUE,
   CUSTOM_SLUG_MAX_LENGTH,
   CUSTOM_SLUG_MIN_LENGTH,
   customSlugSchema,
   DEFAULT_TTL_DAYS,
+  formatAccessModeLabel,
   formatTtlLabel,
   GCM_TAG_OVERHEAD_BYTES,
+  MAX_ALLOWED_EMAILS,
+  MAX_CUSTOM_TTL_DAYS,
   MAX_FILE_BYTES,
   MAX_NOTE_CHARS,
   MAX_VAULT_BYTES,
   MIN_PASSPHRASE_LENGTH,
   slugifyFolderName,
+  VAULT_ACCESS_MODES,
   type ManifestFileEntry,
   type TtlDays,
+  type VaultAccessMode,
 } from '../shared/schemas';
 import {
   ClockIcon,
@@ -59,7 +65,8 @@ import { ProgressButton } from '../components/ui/progress-button';
 import { getRouteMeta } from '../shared/seo';
 
 interface CreateVaultPageProps {
-  onNavigate: (path: string) => void;
+  isSignedIn?: boolean;
+  onNavigate: (path: string, options?: { replace?: boolean }) => void;
 }
 
 interface QueuedFile {
@@ -69,10 +76,16 @@ interface QueuedFile {
 
 const DEFAULT_FOLDER_NAME = 'Encrypted Folder';
 
-export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
+function toLocalDateTimeInputValue(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+export function CreateVaultPage({ isSignedIn = false, onNavigate }: CreateVaultPageProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dropzoneRef = useRef<HTMLDivElement>(null);
   const dragDepthRef = useRef(0);
+  const expirySecretClicksRef = useRef<number[]>([]);
   const [queuedFiles, setQueuedFiles] = useState<QueuedFile[]>([]);
   const [pastedText, setPastedText] = useState('');
   const [vaultName, setVaultName] = useState('');
@@ -80,6 +93,13 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
   const [passphrase, setPassphrase] = useState('');
   const [showPassphrase, setShowPassphrase] = useState(false);
   const [ttlDays, setTtlDays] = useState<TtlDays>(DEFAULT_TTL_DAYS);
+  const [expiryMode, setExpiryMode] = useState<'preset' | 'custom' | 'never'>('preset');
+  const [customExpiryInput, setCustomExpiryInput] = useState('');
+  const [customExpiryError, setCustomExpiryError] = useState<string | null>(null);
+  const [neverUnlockVisible, setNeverUnlockVisible] = useState(false);
+  const [accessMode, setAccessMode] = useState<VaultAccessMode>('guest');
+  const [allowedEmailsInput, setAllowedEmailsInput] = useState('');
+  const [allowedEmailsError, setAllowedEmailsError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [justDropped, setJustDropped] = useState(false);
 
@@ -276,6 +296,59 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
     if (!hasContent) {
       setFileError('Add at least one file or paste text before creating a vault.');
     }
+
+    let resolvedCustomExpiresAt: string | undefined;
+    if (expiryMode === 'custom') {
+      const parsedMs = customExpiryInput ? new Date(customExpiryInput).getTime() : Number.NaN;
+      const nowMs = Date.now();
+      const maxMs = nowMs + MAX_CUSTOM_TTL_DAYS * 24 * 60 * 60 * 1000;
+      if (Number.isNaN(parsedMs)) {
+        setCustomExpiryError('Choose a valid date and time.');
+        document.getElementById('vault-custom-expiry-input')?.focus();
+        return;
+      }
+      if (parsedMs < nowMs + 10 * 60 * 1000) {
+        setCustomExpiryError('Expiration must be at least 10 minutes from now.');
+        document.getElementById('vault-custom-expiry-input')?.focus();
+        return;
+      }
+      if (parsedMs > maxMs) {
+        setCustomExpiryError(`Custom expiration cannot exceed ${MAX_CUSTOM_TTL_DAYS} days from now.`);
+        document.getElementById('vault-custom-expiry-input')?.focus();
+        return;
+      }
+      setCustomExpiryError(null);
+      resolvedCustomExpiresAt = new Date(parsedMs).toISOString();
+    } else {
+      setCustomExpiryError(null);
+    }
+
+    let parsedAllowedEmails: string[] = [];
+    const effectiveAccessMode: VaultAccessMode = isSignedIn ? accessMode : 'guest';
+    if (effectiveAccessMode === 'owner' && allowedEmailsInput.trim().length > 0) {
+      const rawEmails = allowedEmailsInput
+        .split(/[\s,;]+/)
+        .map((e) => e.trim())
+        .filter(Boolean);
+      if (rawEmails.length > MAX_ALLOWED_EMAILS) {
+        setAllowedEmailsError(`You can invite up to ${MAX_ALLOWED_EMAILS} email addresses.`);
+        document.getElementById('vault-allowed-emails-input')?.focus();
+        return;
+      }
+      const validated: string[] = [];
+      for (const candidate of rawEmails) {
+        const res = allowedEmailSchema.safeParse(candidate);
+        if (!res.success) {
+          setAllowedEmailsError(`Invalid email address: ${candidate}`);
+          document.getElementById('vault-allowed-emails-input')?.focus();
+          return;
+        }
+        validated.push(res.data);
+      }
+      parsedAllowedEmails = Array.from(new Set(validated));
+    }
+    setAllowedEmailsError(null);
+
     if (!validSlug) {
       document.getElementById('vault-slug-input')?.focus();
       return;
@@ -327,7 +400,15 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
         salt,
         manifestIv: initialEncrypted.ivBase64,
         editTokenHash: editTokenHashHex,
-        ttlDays,
+        ...(expiryMode === 'never'
+          ? { neverExpire: true }
+          : expiryMode === 'custom' && resolvedCustomExpiresAt
+            ? { expiresAt: resolvedCustomExpiresAt }
+            : { ttlDays }),
+        ...(effectiveAccessMode !== 'guest' ? { accessMode: effectiveAccessMode } : {}),
+        ...(effectiveAccessMode === 'owner' && parsedAllowedEmails.length > 0
+          ? { allowedEmails: parsedAllowedEmails }
+          : {}),
         ...(trimmedSlug ? { customSlug: trimmedSlug } : {}),
         ...(turnstileToken ? { turnstileToken } : {}),
       });
@@ -887,19 +968,125 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
             )}
           </div>
 
-          {/* Expiration TTL including 24 hours */}
+          {/* Access Control (Guest / Account needed / Owner only) */}
           <div className="space-y-2.5">
-            <span className="flex items-center gap-1.5 text-sm font-semibold" id="ttl-label">
+            <span className="flex items-center gap-1.5 text-sm font-semibold" id="access-mode-label">
+              <ShieldCheckIcon className="w-3.5 h-3.5" />
+              <span>Who can access</span>
+            </span>
+            {isSignedIn ? (
+              <>
+                <div
+                  role="radiogroup"
+                  aria-labelledby="access-mode-label"
+                  className="grid grid-cols-3 gap-2"
+                >
+                  {VAULT_ACCESS_MODES.map((mode) => {
+                    const active = accessMode === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        disabled={busy}
+                        onClick={() => {
+                          setAccessMode(mode);
+                          setAllowedEmailsError(null);
+                        }}
+                        className="btn-transition min-h-[44px] px-2 radius-token border text-xs font-medium whitespace-nowrap cursor-pointer"
+                        style={{
+                          backgroundColor: active ? 'var(--bg-subtle)' : 'var(--bg-surface)',
+                          borderColor: active ? 'var(--accent-primary)' : 'var(--border-hairline)',
+                          color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {formatAccessModeLabel(mode)}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  {accessMode === 'guest' && 'Anyone with the link and passphrase can unlock this vault.'}
+                  {accessMode === 'account' && 'Viewers must sign in to a VaultLink account in addition to the passphrase.'}
+                  {accessMode === 'owner' && 'Only your account and invited emails below can access this vault.'}
+                </p>
+                {accessMode === 'owner' && (
+                  <div className="space-y-1.5 pt-1">
+                    <label htmlFor="vault-allowed-emails-input" className="block text-xs font-medium">
+                      Invited emails <span className="font-normal" style={{ color: 'var(--text-muted)' }}>(optional, comma-separated)</span>
+                    </label>
+                    <Input
+                      id="vault-allowed-emails-input"
+                      type="text"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={allowedEmailsInput}
+                      disabled={busy}
+                      invalid={Boolean(allowedEmailsError)}
+                      onChange={(e) => {
+                        setAllowedEmailsInput(e.target.value);
+                        if (allowedEmailsError) setAllowedEmailsError(null);
+                      }}
+                      placeholder="alice@example.com, bob@example.com"
+                      className="text-xs"
+                    />
+                    {allowedEmailsError && (
+                      <p className="text-xs" role="alert" style={{ color: 'var(--status-danger)' }}>
+                        {allowedEmailsError}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </>
+            ) : (
+              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                Guest access (link + passphrase).{' '}
+                <a
+                  href="/login"
+                  onClick={(e) => {
+                    if (!shouldInterceptLink(e)) return;
+                    e.preventDefault();
+                    onNavigate('/login');
+                  }}
+                  className="underline hover:text-[var(--text-primary)]"
+                >
+                  Log in
+                </a>{' '}
+                to require an account or restrict to specific emails.
+              </p>
+            )}
+          </div>
+
+          {/* Expiration TTL including 24 hours, Custom date/time up to 360d, and secret Never Expire */}
+          <div className="space-y-2.5">
+            <span
+              className="flex items-center gap-1.5 text-sm font-semibold select-none"
+              id="ttl-label"
+              onClick={() => {
+                if (busy) return;
+                const now = Date.now();
+                const recent = expirySecretClicksRef.current.filter((t) => now - t < 3000);
+                recent.push(now);
+                expirySecretClicksRef.current = recent;
+                if (recent.length >= 5) {
+                  expirySecretClicksRef.current = [];
+                  setNeverUnlockVisible(true);
+                  setExpiryMode('never');
+                  setCustomExpiryError(null);
+                }
+              }}
+            >
               <ClockIcon className="w-3.5 h-3.5" />
               <span>Expiration</span>
             </span>
             <div
               role="radiogroup"
               aria-labelledby="ttl-label"
-              className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-3 gap-2"
+              className="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-3 gap-2"
             >
               {ALLOWED_TTL_DAYS.map((days) => {
-                const active = ttlDays === days;
+                const active = expiryMode === 'preset' && ttlDays === days;
                 return (
                   <button
                     key={days}
@@ -907,7 +1094,11 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
                     role="radio"
                     aria-checked={active}
                     disabled={busy}
-                    onClick={() => setTtlDays(days)}
+                    onClick={() => {
+                      setExpiryMode('preset');
+                      setTtlDays(days);
+                      setCustomExpiryError(null);
+                    }}
                     className="btn-transition min-h-[44px] px-2.5 radius-token border text-xs font-medium tabular-nums whitespace-nowrap cursor-pointer"
                     style={{
                       backgroundColor: active ? 'var(--bg-subtle)' : 'var(--bg-surface)',
@@ -919,9 +1110,82 @@ export function CreateVaultPage({ onNavigate }: CreateVaultPageProps) {
                   </button>
                 );
               })}
+              <button
+                type="button"
+                role="radio"
+                aria-checked={expiryMode === 'custom'}
+                disabled={busy}
+                onClick={() => {
+                  setExpiryMode('custom');
+                  if (!customExpiryInput) {
+                    const defaultDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+                    setCustomExpiryInput(toLocalDateTimeInputValue(defaultDate));
+                  }
+                }}
+                className="btn-transition min-h-[44px] px-2.5 radius-token border text-xs font-medium whitespace-nowrap cursor-pointer"
+                style={{
+                  backgroundColor: expiryMode === 'custom' ? 'var(--bg-subtle)' : 'var(--bg-surface)',
+                  borderColor: expiryMode === 'custom' ? 'var(--accent-primary)' : 'var(--border-hairline)',
+                  color: expiryMode === 'custom' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                }}
+              >
+                Custom
+              </button>
+              {neverUnlockVisible && (
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={expiryMode === 'never'}
+                  disabled={busy}
+                  onClick={() => {
+                    setExpiryMode('never');
+                    setCustomExpiryError(null);
+                  }}
+                  className="btn-transition min-h-[44px] px-2.5 radius-token border text-xs font-medium whitespace-nowrap cursor-pointer"
+                  style={{
+                    backgroundColor: expiryMode === 'never' ? 'var(--bg-subtle)' : 'var(--bg-surface)',
+                    borderColor: expiryMode === 'never' ? 'var(--accent-primary)' : 'var(--border-hairline)',
+                    color: expiryMode === 'never' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  }}
+                >
+                  Never expire
+                </button>
+              )}
             </div>
+
+            {expiryMode === 'custom' && (
+              <div className="space-y-1.5 pt-1">
+                <label htmlFor="vault-custom-expiry-input" className="block text-xs font-medium">
+                  Expiration date &amp; time <span className="font-normal" style={{ color: 'var(--text-muted)' }}>(up to {MAX_CUSTOM_TTL_DAYS} days)</span>
+                </label>
+                <Input
+                  id="vault-custom-expiry-input"
+                  type="datetime-local"
+                  value={customExpiryInput}
+                  min={toLocalDateTimeInputValue(new Date(Date.now() + 60 * 60 * 1000))}
+                  max={toLocalDateTimeInputValue(new Date(Date.now() + MAX_CUSTOM_TTL_DAYS * 24 * 60 * 60 * 1000))}
+                  disabled={busy}
+                  invalid={Boolean(customExpiryError)}
+                  onChange={(e) => {
+                    setCustomExpiryInput(e.target.value);
+                    if (customExpiryError) setCustomExpiryError(null);
+                  }}
+                  className="font-mono-tabular text-xs"
+                />
+                {customExpiryError && (
+                  <p className="text-xs" role="alert" style={{ color: 'var(--status-danger)' }}>
+                    {customExpiryError}
+                  </p>
+                )}
+              </div>
+            )}
+
             <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              Encrypted blobs and metadata delete automatically after {formatTtlLabel(ttlDays)}.
+              {expiryMode === 'never'
+                ? 'Stored without an automatic expiration date until manually deleted.'
+                : expiryMode === 'custom'
+                  ? `Encrypted blobs and metadata delete automatically at your selected date and time (max ${MAX_CUSTOM_TTL_DAYS} days).`
+                  : `Encrypted blobs and metadata delete automatically after ${formatTtlLabel(ttlDays)}.`}
             </p>
           </div>
 

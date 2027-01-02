@@ -9,6 +9,32 @@ export const MAX_MANIFEST_BYTES = 4 * 1024 * 1024; // 4 MB safety cap
 export const ALLOWED_TTL_DAYS = [1, 7, 30, 90, 360] as const;
 export type TtlDays = (typeof ALLOWED_TTL_DAYS)[number];
 export const DEFAULT_TTL_DAYS: TtlDays = 30;
+export const MAX_CUSTOM_TTL_DAYS = 360;
+export const NEVER_EXPIRE_ISO = '9999-12-31T23:59:59.000Z';
+
+export function isNeverExpire(expiresAt: string): boolean {
+  if (expiresAt === NEVER_EXPIRE_ISO) return true;
+  const ms = Date.parse(expiresAt);
+  return !Number.isNaN(ms) && ms >= Date.UTC(9000, 0, 1);
+}
+
+export const VAULT_ACCESS_MODES = ['guest', 'account', 'owner'] as const;
+export type VaultAccessMode = (typeof VAULT_ACCESS_MODES)[number];
+export const vaultAccessModeSchema = z.enum(VAULT_ACCESS_MODES);
+export const MAX_ALLOWED_EMAILS = 50;
+
+export const allowedEmailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .email('Enter a valid email address.')
+  .max(254);
+
+export function formatAccessModeLabel(mode: VaultAccessMode): string {
+  if (mode === 'account') return 'Account needed';
+  if (mode === 'owner') return 'Owner only';
+  return 'Guest';
+}
 
 export function formatTtlLabel(days: TtlDays): string {
   return days === 1 ? '24 hours' : `${days} days`;
@@ -72,13 +98,29 @@ export const customSlugSchema = z
   .refine((slug) => !slug.includes('--'), 'Custom URL cannot contain consecutive hyphens.')
   .refine((slug) => !RESERVED_VAULT_SLUGS.has(slug), 'This custom URL is reserved.');
 
-export const createVaultRequestSchema = z.object({
-  salt: z.string().regex(BASE64_16_BYTES_REGEX, 'Salt must be base64-encoded 16 bytes.'),
-  manifestIv: z.string().regex(BASE64_12_BYTES_REGEX, 'Manifest IV must be base64-encoded 12 bytes.'),
-  editTokenHash: z.string().regex(EDIT_TOKEN_HEX_REGEX, 'Edit token hash must be SHA-256 hex.'),
-  ttlDays: z.union([z.literal(1), z.literal(7), z.literal(30), z.literal(90), z.literal(360)]),
-  customSlug: customSlugSchema.optional(),
-  turnstileToken: z.string().max(4096).optional(),
+export const createVaultRequestSchema = z
+  .object({
+    salt: z.string().regex(BASE64_16_BYTES_REGEX, 'Salt must be base64-encoded 16 bytes.'),
+    manifestIv: z.string().regex(BASE64_12_BYTES_REGEX, 'Manifest IV must be base64-encoded 12 bytes.'),
+    editTokenHash: z.string().regex(EDIT_TOKEN_HEX_REGEX, 'Edit token hash must be SHA-256 hex.'),
+    ttlDays: z
+      .union([z.literal(1), z.literal(7), z.literal(30), z.literal(90), z.literal(360)])
+      .optional(),
+    expiresAt: z.string().datetime({ offset: true }).optional(),
+    neverExpire: z.boolean().optional(),
+    accessMode: vaultAccessModeSchema.optional(),
+    allowedEmails: z.array(allowedEmailSchema).max(MAX_ALLOWED_EMAILS).optional(),
+    customSlug: customSlugSchema.optional(),
+    turnstileToken: z.string().max(4096).optional(),
+  })
+  .refine(
+    (data) => data.neverExpire === true || Boolean(data.expiresAt) || data.ttlDays !== undefined,
+    { message: 'Choose an expiration duration or custom date.' }
+  );
+
+export const updateVaultAccessRequestSchema = z.object({
+  accessMode: vaultAccessModeSchema,
+  allowedEmails: z.array(allowedEmailSchema).max(MAX_ALLOWED_EMAILS).default([]),
 });
 
 export const accessVaultRequestSchema = z.object({
@@ -153,6 +195,7 @@ export interface CreateVaultResponse {
   manifestUploadUrl: string;
   manifestVersion: number;
   expiresAt: string;
+  accessMode?: VaultAccessMode;
 }
 
 export interface AccessVaultResponse {
@@ -164,6 +207,7 @@ export interface AccessVaultResponse {
   totalBytes: number;
   expiresAt: string;
   createdAt: string;
+  accessMode?: VaultAccessMode;
 }
 
 export const accessVaultResponseSchema = z.object({
@@ -175,6 +219,7 @@ export const accessVaultResponseSchema = z.object({
   totalBytes: z.number().int().min(0),
   expiresAt: z.string().min(1),
   createdAt: z.string().min(1),
+  accessMode: vaultAccessModeSchema.optional(),
 });
 
 export interface PresignFileResponse {
@@ -245,6 +290,8 @@ export interface DashboardVaultSummary {
   manifestReady: boolean;
   expiresAt: string;
   createdAt: string;
+  accessMode?: VaultAccessMode;
+  allowedEmails?: string[];
 }
 
 export interface DashboardVaultsResponse {

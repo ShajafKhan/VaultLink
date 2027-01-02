@@ -29,6 +29,7 @@ import {
 import {
   CANARY_VALUE,
   GCM_TAG_OVERHEAD_BYTES,
+  isNeverExpire,
   MAX_FILE_BYTES,
   MAX_NOTE_CHARS,
   MAX_VAULT_BYTES,
@@ -105,6 +106,9 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
   const [meta, setMeta] = useState<AccessVaultResponse | null>(null);
   const [loadingMeta, setLoadingMeta] = useState(true);
   const [notFoundError, setNotFoundError] = useState<string | null>(null);
+  const [accessDeniedState, setAccessDeniedState] = useState<
+    'auth-required' | 'access-restricted' | null
+  >(null);
 
   const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
@@ -231,6 +235,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     const reqId = ++metaRequestIdRef.current;
     setLoadingMeta(true);
     setNotFoundError(null);
+    setAccessDeniedState(null);
     try {
       const response = await accessVault(vaultId, token);
       if (reqId !== metaRequestIdRef.current) return;
@@ -239,7 +244,13 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     } catch (err) {
       if (reqId !== metaRequestIdRef.current) return;
       setMeta(null);
-      if (err instanceof ApiError && err.status === 404) {
+      if (err instanceof ApiError && err.status === 401) {
+        setAccessDeniedState('auth-required');
+        setNotFoundError(err.message);
+      } else if (err instanceof ApiError && err.status === 403) {
+        setAccessDeniedState('access-restricted');
+        setNotFoundError(err.message);
+      } else if (err instanceof ApiError && err.status === 404) {
         setNotFoundError('This vault does not exist, was deleted, or has expired.');
       } else {
         setNotFoundError(
@@ -259,6 +270,7 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     lockVault();
     setMeta(null);
     setNotFoundError(null);
+    setAccessDeniedState(null);
     setGateError(null);
     setTurnstileToken(null);
     setLoadingMeta(true);
@@ -1025,18 +1037,39 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
     );
   }
 
-  // Not found / expired state
+  // Access restricted / Sign-in required / Not found / expired state
   if (notFoundError || (!meta && !turnstileSiteKey)) {
+    const isAuthRequired = accessDeniedState === 'auth-required';
+    const isRestricted = accessDeniedState === 'access-restricted';
+    const heading = isAuthRequired
+      ? 'Sign in required'
+      : isRestricted
+        ? 'Access restricted'
+        : 'Vault unavailable';
+
     return (
       <div className="max-w-[560px] space-y-4 handoff-in">
-        <h1 className="text-2xl font-semibold">Vault unavailable</h1>
+        <h1 className="text-2xl font-semibold">{heading}</h1>
         <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
           {notFoundError ?? 'This vault could not be loaded.'}
         </p>
         <p className="text-xs font-mono-tabular" style={{ color: 'var(--text-muted)' }}>
           Requested ID: {vaultId}
         </p>
-        <div className="pt-2">
+        <div className="flex flex-wrap items-center gap-3 pt-2">
+          {(isAuthRequired || isRestricted) && (
+            <a
+              href="/login"
+              onClick={(e) => {
+                if (!shouldInterceptLink(e)) return;
+                e.preventDefault();
+                onNavigate('/login');
+              }}
+              className={buttonVariants()}
+            >
+              {isAuthRequired ? 'Log in to continue' : 'Switch account'}
+            </a>
+          )}
           <a
             href="/new"
             onClick={(e) => {
@@ -1044,7 +1077,9 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
               e.preventDefault();
               onNavigate('/new');
             }}
-            className={buttonVariants()}
+            className={buttonVariants({
+              variant: isAuthRequired || isRestricted ? 'outline' : 'default',
+            })}
           >
             Create a New Vault
           </a>
@@ -1070,7 +1105,9 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
             {meta && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="tabular-nums">Expires {formatDate(meta.expiresAt)}</span>
+                <span className="tabular-nums">
+                  {isNeverExpire(meta.expiresAt) ? 'Never expires' : `Expires ${formatDate(meta.expiresAt)}`}
+                </span>
               </>
             )}
           </div>
@@ -1310,7 +1347,9 @@ export function VaultPage({ vaultId, onNavigate }: VaultPageProps) {
             </span>
             <span aria-hidden="true">·</span>
             <span className="tabular-nums">
-              {liveCountdown ?? `Expires ${formatDate(meta.expiresAt)}`}
+              {isNeverExpire(meta.expiresAt)
+                ? 'Never expires'
+                : (liveCountdown ?? `Expires ${formatDate(meta.expiresAt)}`)}
             </span>
           </div>
 

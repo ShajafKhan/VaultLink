@@ -13,6 +13,7 @@ import {
   type ProblemDetails,
   type ReportReason,
   type TtlDays,
+  type VaultAccessMode,
 } from '../shared/schemas';
 
 export class ApiError extends Error {
@@ -282,6 +283,20 @@ export async function linkVaultToAccount(
   );
 }
 
+export async function updateVaultAccess(
+  vaultId: string,
+  payload: { accessMode: VaultAccessMode; allowedEmails: string[] }
+): Promise<{ vault: DashboardVaultSummary }> {
+  return requestJson<{ vault: DashboardVaultSummary }>(
+    `/api/dashboard/vaults/${encodeURIComponent(vaultId)}/access`,
+    {
+      method: 'PATCH',
+      credentials: 'include',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
 export async function deleteOwnedVault(vaultId: string): Promise<void> {
   const res = await fetchWithTimeout(
     `/api/vaults/${encodeURIComponent(vaultId)}`,
@@ -300,7 +315,11 @@ export async function createVault(payload: {
   salt: string;
   manifestIv: string;
   editTokenHash: string;
-  ttlDays: TtlDays;
+  ttlDays?: TtlDays;
+  expiresAt?: string;
+  neverExpire?: boolean;
+  accessMode?: VaultAccessMode;
+  allowedEmails?: string[];
   customSlug?: string;
   turnstileToken?: string;
 }): Promise<CreateVaultResponse> {
